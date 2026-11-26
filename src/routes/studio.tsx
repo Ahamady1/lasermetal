@@ -1,62 +1,108 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { polyToPath, sendStudioToMain, toDXF, toSVG, type Poly, type Pt } from "@/lib/cad";
+import { offsetPolygon, polyToPath, syncStudioLive, toDXF, toSVG, tracedataToPolys, type Poly, type Pt } from "@/lib/cad";
 
 export const Route = createFileRoute("/studio")({
   head: () => ({
     meta: [
-      { title: "Atelier DAO & Dessin — LaserMetal Pro" },
-      { name: "description", content: "Modélisez, éditez les nœuds, décalquez une photo et envoyez vers la tôle." },
+      { title: "Atelier Vectoriel — LaserMetal Pro" },
+      { name: "description", content: "Studio vectoriel complet type Illustrator pour découpe laser et plasma." },
     ],
   }),
-  component: StudioPage,
+  component: StudioIllustrator,
 });
 
-type Tool = "select" | "node" | "curve" | "polyline" | "rect" | "circle" | "polygon" | "text";
+type Tool = "select" | "node" | "pen" | "pencil" | "rect" | "ellipse" | "polygon" | "text" | "hand" | "zoom";
+
+type Anchor = {
+  x: number;
+  y: number;
+  inX: number;
+  inY: number;
+  outX: number;
+  outY: number;
+};
 
 type Shape = {
   id: string;
-  label: string;
+  name: string;
   pts: Poly;
   closed: boolean;
+  locked?: boolean;
+  visible?: boolean;
 };
+
+type BBox = { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number; cx: number; cy: number };
+
+function getBBox(pts: Poly): BBox {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, h: 0, cx: 0, cy: 0 };
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+/** Convertit une séquence d'ancres Bézier cubiques (avec poignées tangentes) en polygone précis. */
+function anchorsToPoly(anchors: Anchor[], closed: boolean, stepsPerSeg = 18): Poly {
+  if (anchors.length < 2) return anchors.map((a) => [a.x, a.y]);
+  const out: Poly = [];
+  const count = closed ? anchors.length : anchors.length - 1;
+  for (let i = 0; i < count; i++) {
+    const a0 = anchors[i]!;
+    const a1 = anchors[(i + 1) % anchors.length]!;
+    const isStraight =
+      Math.hypot(a0.outX - a0.x, a0.outY - a0.y) < 0.05 &&
+      Math.hypot(a1.inX - a1.x, a1.inY - a1.y) < 0.05;
+    if (isStraight) {
+      if (i === 0) out.push([a0.x, a0.y]);
+      out.push([a1.x, a1.y]);
+    } else {
+      for (let s = i === 0 ? 0 : 1; s <= stepsPerSeg; s++) {
+        const t = s / stepsPerSeg;
+        const u = 1 - t;
+        const b0 = u * u * u;
+        const b1 = 3 * u * u * t;
+        const b2 = 3 * u * t * t;
+        const b3 = t * t * t;
+        out.push([
+          b0 * a0.x + b1 * a0.outX + b2 * a1.inX + b3 * a1.x,
+          b0 * a0.y + b1 * a0.outY + b2 * a1.inY + b3 * a1.y,
+        ]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Simplification RDP pour nettoyer un tracé à main levée (outil Crayon). */
+function simplifyPoly(pts: Poly, eps: number): Poly {
+  if (pts.length < 3) return pts;
+  let dmax = 0, idx = 0;
+  const [x1, y1] = pts[0]!, [x2, y2] = pts[pts.length - 1]!;
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i]!;
+    const d = Math.abs(dy * x0 - dx * y0 + x2 * y1 - y2 * x1) / len;
+    if (d > dmax) { idx = i; dmax = d; }
+  }
+  if (dmax > eps) {
+    const r1 = simplifyPoly(pts.slice(0, idx + 1), eps);
+    const r2 = simplifyPoly(pts.slice(idx), eps);
+    return [...r1.slice(0, -1), ...r2];
+  }
+  return [pts[0]!, pts[pts.length - 1]!];
+}
 
 function download(name: string, content: string, type: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([content], { type }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-function catmullRomSpline(ctrl: Poly, closed: boolean, segments = 14): Poly {
-  if (ctrl.length < 3) return ctrl;
-  const out: Poly = [];
-  const n = ctrl.length;
-  const count = closed ? n : n - 1;
-  for (let i = 0; i < count; i++) {
-    const p0 = ctrl[(i - 1 + n) % n]!;
-    const p1 = ctrl[i]!;
-    const p2 = ctrl[(i + 1) % n]!;
-    const p3 = ctrl[(i + 2) % n]!;
-    const q0 = !closed && i === 0 ? p1 : p0;
-    const q3 = !closed && i === n - 2 ? p2 : p3;
-    for (let s = 0; s < segments; s++) {
-      const t = s / segments;
-      const t2 = t * t, t3 = t2 * t;
-      out.push([
-        0.5 * (2 * p1[0] + (-q0[0] + p2[0]) * t + (2 * q0[0] - 5 * p1[0] + 4 * p2[0] - q3[0]) * t2 + (-q0[0] + 3 * p1[0] - 3 * p2[0] + q3[0]) * t3),
-        0.5 * (2 * p1[1] + (-q0[1] + p2[1]) * t + (2 * q0[1] - 5 * p1[1] + 4 * p2[1] - q3[1]) * t2 + (-q0[1] + 3 * p1[1] - 3 * p2[1] + q3[1]) * t3),
-      ]);
-    }
-  }
-  if (!closed) out.push(ctrl[n - 1]!);
-  return out;
-}
-
-function shapeCenter(pts: Poly): Pt {
-  let sx = 0, sy = 0;
-  for (const [x, y] of pts) { sx += x; sy += y; }
-  return [sx / Math.max(1, pts.length), sy / Math.max(1, pts.length)];
 }
 
 function textToPolys(text: string, cx: number, cy: number, sizeMm: number, stencilBridge: boolean): Poly[] {
@@ -119,59 +165,79 @@ function textToPolys(text: string, cx: number, cy: number, sizeMm: number, stenc
   return polys;
 }
 
-function StudioPage() {
+function StudioIllustrator() {
   const navigate = useNavigate();
 
-  // Tôle de travail (mm)
+  // Plan de travail (Artboard)
   const [sheetW, setSheetW] = useState(900);
   const [sheetH, setSheetH] = useState(2100);
   const [margin, setMargin] = useState(30);
 
-  // Vue & Zoom (Pan / Zoom comme Illustrator)
+  // Vue & Navigation (Zoom / Pan / Règles)
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<Pt>([0, 0]);
   const [isPanning, setIsPanning] = useState(false);
+  const [spaceDown, setSpaceDown] = useState(false);
   const panOrigin = useRef<Pt>([0, 0]);
 
-  // Calque photo modèle (décalque)
+  // Calque Image de Référence + Vectorisation dynamique
   const [refImg, setRefImg] = useState<string | null>(null);
   const [refOpacity, setRefOpacity] = useState(0.45);
   const [refScale, setRefScale] = useState(100);
   const [refRot, setRefRot] = useState(0);
   const [refX, setRefX] = useState(0);
   const [refY, setRefY] = useState(0);
+  const [traceThresh, setTraceThresh] = useState(128);
+  const [traceInvert, setTraceInvert] = useState(false);
 
-  // Outils & dessin
-  const [tool, setTool] = useState<Tool>("curve");
+  // Outils & Contraintes
+  const [tool, setTool] = useState<Tool>("select");
   const [snapGrid, setSnapGrid] = useState(true);
   const [gridStep, setGridStep] = useState(10);
   const [mirrorH, setMirrorH] = useState(true);
   const [mirrorV, setMirrorV] = useState(false);
 
+  // Objets & Historique
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [history, setHistory] = useState<Shape[][]>([]);
+  const [redoStack, setRedoStack] = useState<Shape[][]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [dragNodeIdx, setDragNodeIdx] = useState<number | null>(null);
-  const [moveShapeStart, setMoveShapeStart] = useState<Pt | null>(null);
+  const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
 
-  const [draftPts, setDraftPts] = useState<Poly>([]);
+  // Interactions de transformation (Boîte englobante Illustrator : déplacement, 8 poignées scale, rotation)
+  const [transformMode, setTransformMode] = useState<
+    | null
+    | { type: "move"; startPt: Pt; origPts: Poly }
+    | { type: "scale"; handle: string; origBox: BBox; origPts: Poly }
+    | { type: "rotate"; center: Pt; startAngle: number; origPts: Poly }
+    | { type: "node"; nodeIdx: number }
+  >(null);
+
+  // Outil Plume de Bézier (ancres + poignées tangentes) & Crayon libre
+  const [penAnchors, setPenAnchors] = useState<Anchor[]>([]);
+  const [draggingHandle, setDraggingHandle] = useState(false);
+  const [pencilPts, setPencilPts] = useState<Poly>([]);
+  const [dragShapeStart, setDragShapeStart] = useState<Pt | null>(null);
   const [cursorPt, setCursorPt] = useState<Pt | null>(null);
-  const [dragStart, setDragStart] = useState<Pt | null>(null);
 
-  // Paramètres avancés (Polygone, Texte, Transformation, Rosace)
+  // Paramètres avancés
   const [polySides, setPolySides] = useState(6);
+  const [starMode, setStarMode] = useState(false);
   const [textInput, setTextInput] = useState("AHT DESIGN");
   const [textSize, setTextSize] = useState(90);
   const [stencilMode, setStencilMode] = useState(true);
+  const [offsetMm, setOffsetMm] = useState(8);
   const [radialCount, setRadialCount] = useState(8);
-  const [rotStep, setRotStep] = useState(15);
-  const [scaleStep, setScaleStep] = useState(110);
+  const [gridCols, setGridCols] = useState(2);
+  const [gridRows, setGridRows] = useState(2);
+  const [gridGap, setGridGap] = useState(20);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   function commitShapes(updater: (prev: Shape[]) => Shape[]) {
     setShapes((prev) => {
-      setHistory((h) => [...h.slice(-25), prev]);
+      setHistory((h) => [...h.slice(-30), prev]);
+      setRedoStack([]);
       return updater(prev);
     });
   }
@@ -179,234 +245,28 @@ function StudioPage() {
   function undo() {
     setHistory((h) => {
       if (h.length === 0) return h;
-      const last = h[h.length - 1]!;
-      setShapes(last);
+      const prev = h[h.length - 1]!;
+      setRedoStack((r) => [...r, shapes]);
+      setShapes(prev);
       return h.slice(0, -1);
     });
   }
 
-  // Raccourcis clavier style Illustrator (V, A, P, R, C, T, Suppr, Ctrl+Z, Ctrl+D)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
-      if (e.key === "Escape") {
-        setDraftPts([]); setDragStart(null); setDragNodeIdx(null); setMoveShapeStart(null);
-      } else if (e.key === "Enter" && draftPts.length > 1) {
-        finishFreehand(false);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault(); undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedId) {
-        e.preventDefault(); duplicateSelected();
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
-        commitShapes((p) => p.filter((x) => x.id !== selectedId));
-        setSelectedId(null);
-      } else if (e.key.toLowerCase() === "v") setTool("select");
-      else if (e.key.toLowerCase() === "a") setTool("node");
-      else if (e.key.toLowerCase() === "p") setTool("curve");
-      else if (e.key.toLowerCase() === "r") setTool("rect");
-      else if (e.key.toLowerCase() === "c") setTool("circle");
-      else if (e.key.toLowerCase() === "t") setTool("text");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [draftPts, tool, selectedId]);
-
-  function onUploadRef(file?: File) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setRefImg(reader.result as string);
-    reader.readAsDataURL(file);
+  function redo() {
+    setRedoStack((r) => {
+      if (r.length === 0) return r;
+      const next = r[r.length - 1]!;
+      setHistory((h) => [...h, shapes]);
+      setShapes(next);
+      return r.slice(0, -1);
+    });
   }
 
-  function toBoardCoords(clientX: number, clientY: number, applySnap = true): Pt {
-    const svg = svgRef.current;
-    if (!svg) return [0, 0];
-    const pt = svg.createSVGPoint();
-    pt.x = clientX; pt.y = clientY;
-    const ctm = svg.getScreenCTM();
-    if (!ctm) return [0, 0];
-    const res = pt.matrixTransform(ctm.inverse());
-    let x = res.x, y = res.y;
-    if (applySnap && snapGrid && gridStep > 0) {
-      x = Math.round(x / gridStep) * gridStep;
-      y = Math.round(y / gridStep) * gridStep;
-    }
-    return [x, y];
-  }
-
-  function addShape(label: string, pts: Poly, closed = true) {
-    if (pts.length < 2) return;
-    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    commitShapes((prev) => [...prev, { id, label, pts, closed }]);
-    setSelectedId(id);
-  }
-
-  function finishFreehand(closeShape: boolean) {
-    if (draftPts.length < 2) { setDraftPts([]); return; }
-    const finalPts = tool === "curve" ? catmullRomSpline(draftPts, closeShape, 14) : draftPts;
-    addShape(tool === "curve" ? "Courbe Bézier" : "Polyligne", finalPts, closeShape);
-    setDraftPts([]);
-  }
-
-  function handlePointerDown(e: React.PointerEvent<SVGSVGElement>) {
-    // Clic milieu ou Alt+clic pour déplacer la vue (Pan)
-    if (e.button === 1 || (e.button === 0 && e.altKey)) {
-      setIsPanning(true);
-      panOrigin.current = [e.clientX - pan[0], e.clientY - pan[1]];
-      return;
-    }
-    if (e.button !== 0) return;
-    const pt = toBoardCoords(e.clientX, e.clientY);
-
-    if (tool === "select") {
-      setMoveShapeStart(pt);
-      return;
-    }
-    if (tool === "node") return;
-
-    if (tool === "polyline" || tool === "curve") {
-      if (draftPts.length >= 3) {
-        const first = draftPts[0]!;
-        if (Math.hypot(pt[0] - first[0], pt[1] - first[1]) < Math.max(12, gridStep * 1.2)) {
-          finishFreehand(true);
-          return;
-        }
-      }
-      setDraftPts((prev) => [...prev, pt]);
-    } else if (tool === "rect" || tool === "circle" || tool === "polygon") {
-      setDragStart(pt);
-    } else if (tool === "text") {
-      const polys = textToPolys(textInput, pt[0], pt[1], textSize, stencilMode);
-      polys.forEach((p, idx) => addShape(`Texte (${textInput}) #${idx + 1}`, p, true));
-    }
-  }
-
-  function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
-    if (isPanning) {
-      setPan([e.clientX - panOrigin.current[0], e.clientY - panOrigin.current[1]]);
-      return;
-    }
-    const pt = toBoardCoords(e.clientX, e.clientY);
-    setCursorPt(pt);
-
-    // Déplacement d'un sommet individuel (Outil Nœuds / Flèche blanche)
-    if (tool === "node" && selectedId && dragNodeIdx !== null) {
-      setShapes((prev) =>
-        prev.map((s) =>
-          s.id === selectedId
-            ? { ...s, pts: s.pts.map((p, i) => (i === dragNodeIdx ? pt : p)) }
-            : s,
-        ),
-      );
-      return;
-    }
-
-    // Déplacement de toute la forme sélectionnée (Outil Sélection / Flèche noire)
-    if (tool === "select" && selectedId && moveShapeStart) {
-      const dx = pt[0] - moveShapeStart[0];
-      const dy = pt[1] - moveShapeStart[1];
-      if (dx !== 0 || dy !== 0) {
-        setShapes((prev) =>
-          prev.map((s) =>
-            s.id === selectedId
-              ? { ...s, pts: s.pts.map(([x, y]) => [x + dx, y + dy]) }
-              : s,
-          ),
-        );
-        setMoveShapeStart(pt);
-      }
-    }
-  }
-
-  function handlePointerUp(e: React.PointerEvent<SVGSVGElement>) {
-    if (isPanning) { setIsPanning(false); return; }
-    if (dragNodeIdx !== null) { setDragNodeIdx(null); return; }
-    if (moveShapeStart) { setMoveShapeStart(null); return; }
-    if (!dragStart) return;
-
-    const end = toBoardCoords(e.clientX, e.clientY);
-    const [x0, y0] = dragStart;
-    const [x1, y1] = end;
-    setDragStart(null);
-
-    if (Math.hypot(x1 - x0, y1 - y0) < 4) return;
-
-    if (tool === "rect") {
-      addShape("Rectangle", [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true);
-    } else if (tool === "circle") {
-      const r = Math.hypot(x1 - x0, y1 - y0);
-      const pts: Poly = [];
-      for (let i = 0; i < 64; i++) {
-        const a = (i / 64) * Math.PI * 2;
-        pts.push([x0 + Math.cos(a) * r, y0 + Math.sin(a) * r]);
-      }
-      addShape("Cercle", pts, true);
-    } else if (tool === "polygon") {
-      const r = Math.hypot(x1 - x0, y1 - y0);
-      const startA = Math.atan2(y1 - y0, x1 - x0);
-      const pts: Poly = [];
-      for (let i = 0; i < polySides; i++) {
-        const a = startA + (i / polySides) * Math.PI * 2;
-        pts.push([x0 + Math.cos(a) * r, y0 + Math.sin(a) * r]);
-      }
-      addShape(`Polygone (${polySides} côtés)`, pts, true);
-    }
-  }
-
-  /** Transformations sur l'objet sélectionné (Rotation, Échelle, Duplication, Rosace). */
-  function transformSelected(fn: (pt: Pt, center: Pt) => Pt) {
-    if (!selectedId) return;
-    commitShapes((prev) =>
-      prev.map((s) => {
-        if (s.id !== selectedId) return s;
-        const c = shapeCenter(s.pts);
-        return { ...s, pts: s.pts.map((p) => fn(p, c)) };
-      }),
-    );
-  }
-
-  function rotateSelected(deg: number) {
-    const rad = (deg * Math.PI) / 180;
-    const cos = Math.cos(rad), sin = Math.sin(rad);
-    transformSelected(([x, y], [cx, cy]) => [
-      cx + (x - cx) * cos - (y - cy) * sin,
-      cy + (x - cx) * sin + (y - cy) * cos,
-    ]);
-  }
-
-  function scaleSelected(pct: number) {
-    const k = pct / 100;
-    transformSelected(([x, y], [cx, cy]) => [cx + (x - cx) * k, cy + (y - cy) * k]);
-  }
-
-  function duplicateSelected() {
-    const sel = shapes.find((s) => s.id === selectedId);
-    if (!sel) return;
-    addShape(`${sel.label} (copie)`, sel.pts.map(([x, y]) => [x + 20, y + 20]), sel.closed);
-  }
-
-  function duplicateRadial() {
-    const sel = shapes.find((s) => s.id === selectedId);
-    if (!sel || radialCount < 2) return;
-    const cx = sheetW / 2, cy = sheetH / 2;
-    const clones: Shape[] = [];
-    for (let k = 1; k < radialCount; k++) {
-      const a = (k / radialCount) * Math.PI * 2;
-      const cos = Math.cos(a), sin = Math.sin(a);
-      clones.push({
-        id: `${Date.now()}_r${k}`,
-        label: `${sel.label} (Rosace ${k + 1})`,
-        pts: sel.pts.map(([x, y]) => [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos]),
-        closed: sel.closed,
-      });
-    }
-    commitShapes((prev) => [...prev, ...clones]);
-  }
-
-  /** Tous les tracés finaux incluant les miroirs temps réel. */
+  // Tous les tracés finaux incluant les symétries temps réel
   const allCuts = useMemo(() => {
     const out: Poly[] = [];
     for (const s of shapes) {
+      if (s.visible === false) continue;
       out.push(s.pts);
       if (mirrorH) out.push(s.pts.map(([x, y]) => [sheetW - x, y]));
       if (mirrorV) out.push(s.pts.map(([x, y]) => [x, sheetH - y]));
@@ -415,329 +275,247 @@ function StudioPage() {
     return out;
   }, [shapes, mirrorH, mirrorV, sheetW, sheetH]);
 
-  /** Envoie directement le dessin vers la page principale (/) pour mosaïque, escalier, poids et DXF. */
-  function exportToMainSheet() {
-    if (allCuts.length === 0) return;
-    sendStudioToMain(allCuts, sheetW, sheetH);
-    navigate({ to: "/" });
+  // SYNCHRONISATION AUTOMATIQUE EN TEMPS RÉEL VERS LA PAGE PRINCIPALE (/)
+  useEffect(() => {
+    syncStudioLive(allCuts, sheetW, sheetH);
+  }, [allCuts, sheetW, sheetH]);
+
+  // Raccourcis clavier Adobe Illustrator
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+      if (e.code === "Space") { e.preventDefault(); setSpaceDown(true); return; }
+      if (e.key === "Escape") {
+        setPenAnchors([]); setPencilPts([]); setDragShapeStart(null); setTransformMode(null);
+      } else if (e.key === "Enter" && penAnchors.length > 1) {
+        finishPen(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault(); redo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault(); undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedId) {
+        e.preventDefault(); duplicateSelected();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (tool === "node" && selectedId && selectedNodeIdx !== null) {
+          commitShapes((prev) =>
+            prev.map((s) =>
+              s.id === selectedId && s.pts.length > 3
+                ? { ...s, pts: s.pts.filter((_, idx) => idx !== selectedNodeIdx) }
+                : s,
+            ),
+          );
+          setSelectedNodeIdx(null);
+        } else if (selectedId) {
+          commitShapes((p) => p.filter((x) => x.id !== selectedId));
+          setSelectedId(null);
+        }
+      } else if (e.key.toLowerCase() === "v") setTool("select");
+      else if (e.key.toLowerCase() === "a") setTool("node");
+      else if (e.key.toLowerCase() === "p") setTool("pen");
+      else if (e.key.toLowerCase() === "n") setTool("pencil");
+      else if (e.key.toLowerCase() === "m") setTool("rect");
+      else if (e.key.toLowerCase() === "l") setTool("ellipse");
+      else if (e.key.toLowerCase() === "t") setTool("text");
+      else if (e.key.toLowerCase() === "h") setTool("hand");
+      else if (e.key.toLowerCase() === "z") setTool("zoom");
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceDown(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [penAnchors, selectedId, selectedNodeIdx, tool, shapes]);
+
+  function toBoardCoords(clientX: number, clientY: number, useSnap = true): Pt {
+    const svg = svgRef.current;
+    if (!svg) return [0, 0];
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return [0, 0];
+    const res = pt.matrixTransform(ctm.inverse());
+    let x = res.x, y = res.y;
+    if (useSnap && snapGrid && gridStep > 0) {
+      x = Math.round(x / gridStep) * gridStep;
+      y = Math.round(y / gridStep) * gridStep;
+    }
+    return [x, y];
   }
 
-  const outerRect: Poly = [[0, 0], [sheetW, 0], [sheetW, sheetH], [0, sheetH]];
-  const selectedShape = shapes.find((s) => s.id === selectedId);
+  function addShape(name: string, pts: Poly, closed = true) {
+    if (pts.length < 2) return;
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    commitShapes((prev) => [...prev, { id, name, pts, closed, visible: true }]);
+    setSelectedId(id);
+  }
 
-  const vw = (sheetW * 1.16) / zoom;
-  const vh = (sheetH * 1.1) / zoom;
-  const vx = -sheetW * 0.08 + (sheetW * 1.16 - vw) / 2 - pan[0] * (vw / 800);
-  const vy = -sheetH * 0.05 + (sheetH * 1.1 - vh) / 2 - pan[1] * (vh / 800);
+  function finishPen(closed: boolean) {
+    if (penAnchors.length < 2) { setPenAnchors([]); return; }
+    const poly = anchorsToPoly(penAnchors, closed, 18);
+    addShape("Tracé Plume", poly, closed);
+    setPenAnchors([]);
+    setDraggingHandle(false);
+  }
 
-  return (
-    <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
-        <div className="flex items-center gap-3">
-          <div className="h-3 w-3 rotate-45 bg-primary" />
-          <h1 className="text-lg font-extrabold tracking-tight">LaserMetal <span className="text-primary">Atelier DAO</span></h1>
-          <Link to="/" className="btn-ghost text-xs">← Page principale</Link>
-        </div>
+  /** Vectorisation dynamique intégrée dans l'atelier (comme "Vectorisation de l'image" dans Illustrator). */
+  async function vectorizeRefImageIntoLayers() {
+    if (!refImg) return;
+    const img = await new Promise<HTMLImageElement>((res, rej) => {
+      const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = refImg;
+    });
+    const targetMax = 1800;
+    const k = targetMax / Math.max(img.width, img.height);
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.filter = "blur(2px)";
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.filter = "none";
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-ghost text-xs" disabled={history.length === 0} onClick={undo}>Annuler (Ctrl+Z)</button>
-          <button className="btn-ghost text-xs" disabled={shapes.length === 0} onClick={() => { commitShapes(() => []); setSelectedId(null); }}>Vider</button>
-          <button className="btn-ghost text-xs" disabled={allCuts.length === 0} onClick={() => download(`atelier_${sheetW}x${sheetH}.svg`, toSVG(outerRect, allCuts, sheetW, sheetH), "image/svg+xml")}>Export SVG</button>
-          <button className="btn-ghost text-xs" disabled={allCuts.length === 0} onClick={() => download(`atelier_${sheetW}x${sheetH}.dxf`, toDXF(outerRect, allCuts, sheetH), "application/dxf")}>DXF Direct</button>
-          <button className="btn-primary text-xs" disabled={allCuts.length === 0} onClick={exportToMainSheet}>
-            Envoyer vers la tôle principale →
-          </button>
-        </div>
-      </header>
+    const id = ctx.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < id.data.length; i += 4) {
+      const l = 0.299 * id.data[i]! + 0.587 * id.data[i + 1]! + 0.114 * id.data[i + 2]!;
+      let dark = l < traceThresh;
+      if (traceInvert) dark = !dark;
+      const v = dark ? 0 : 255;
+      id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255;
+    }
+    const ImageTracer = (await import("imagetracerjs")).default;
+    const td = ImageTracer.imagedataToTracedata(id, {
+      numberofcolors: 2, colorsampling: 0,
+      pal: [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }],
+      ltres: 0.7, qtres: 0.7, pathomit: 16, rightangleenhance: false, blurradius: 0,
+    });
+    const polys = tracedataToPolys(td);
+    const fitScale = Math.min((sheetW - 2 * margin) / c.width, (sheetH - 2 * margin) / c.height);
+    const ox = (sheetW - c.width * fitScale) / 2;
+    const oy = (sheetH - c.height * fitScale) / 2;
 
-      <div className="grid flex-1 lg:grid-cols-[370px_1fr]">
-        <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
-          {/* 1. Outils vectoriels type Illustrator */}
-          <section className="panel">
-            <div className="step"><span className="step-n">1</span>Outils Vectoriels (Raccourcis)</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([
-                ["select", "Sélection / Déplacer (V)"],
-                ["node", "Éditer les points (A)"],
-                ["curve", "Plume / Courbe lisse (P)"],
-                ["polyline", "Segments / Polyligne"],
-                ["rect", "Rectangle (R)"],
-                ["circle", "Cercle (C)"],
-                ["polygon", "Polygone / Étoile"],
-                ["text", "Texte Pochoir (T)"],
-              ] as [Tool, string][]).map(([id, label]) => (
-                <button
-                  key={id}
-                  onClick={() => { setTool(id); setDraftPts([]); setDragStart(null); }}
-                  className={`rounded border px-2 py-2 text-left text-xs font-medium transition ${tool === id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary hover:bg-secondary/80"}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+    const newShapes: Shape[] = polys.map((p, idx) => ({
+      id: `${Date.now()}_v${idx}`,
+      name: `Tracé vectorisé #${idx + 1}`,
+      pts: p.map(([x, y]) => [ox + x * fitScale, oy + y * fitScale]),
+      closed: true,
+      visible: true,
+    }));
+    commitShapes((prev) => [...prev, ...newShapes]);
+    setTool("node");
+  }
 
-            {(tool === "polyline" || tool === "curve") && draftPts.length > 0 && (
-              <div className="mt-2 flex gap-2">
-                <button className="btn-primary flex-1 text-xs" onClick={() => finishFreehand(true)}>Fermer la forme</button>
-                <button className="btn-ghost flex-1 text-xs" onClick={() => finishFreehand(false)}>Terminer ouvert</button>
-              </div>
-            )}
+  function handlePointerDown(e: React.PointerEvent<SVGSVGElement>) {
+    if (e.button === 1 || spaceDown || tool === "hand") {
+      setIsPanning(true);
+      panOrigin.current = [e.clientX - pan[0], e.clientY - pan[1]];
+      return;
+    }
+    if (tool === "zoom") {
+      setZoom((z) => Math.max(0.25, Math.min(8, +(z + (e.altKey ? -0.35 : 0.35)).toFixed(2))));
+      return;
+    }
+    if (e.button !== 0) return;
+    const pt = toBoardCoords(e.clientX, e.clientY);
 
-            {tool === "polygon" && (
-              <div className="mt-2 flex items-center justify-between rounded bg-secondary/60 p-2 text-xs">
-                <span>Nombre de côtés (3 à 16) :</span>
-                <input type="number" min={3} max={16} value={polySides} onChange={(e) => setPolySides(Math.max(3, Math.min(16, +e.target.value)))} className="field w-20" />
-              </div>
-            )}
+    if (tool === "select") {
+      setSelectedId(null);
+      return;
+    }
+    if (tool === "node") {
+      setSelectedNodeIdx(null);
+      return;
+    }
+    if (tool === "pen") {
+      if (penAnchors.length >= 3) {
+        const first = penAnchors[0]!;
+        if (Math.hypot(pt[0] - first.x, pt[1] - first.y) < Math.max(12, gridStep * 1.2)) {
+          finishPen(true);
+          return;
+        }
+      }
+      setPenAnchors((prev) => [...prev, { x: pt[0], y: pt[1], inX: pt[0], inY: pt[1], outX: pt[0], outY: pt[1] }]);
+      setDraggingHandle(true);
+    } else if (tool === "pencil") {
+      setPencilPts([toBoardCoords(e.clientX, e.clientY, false)]);
+    } else if (tool === "rect" || tool === "ellipse" || tool === "polygon") {
+      setDragShapeStart(pt);
+    } else if (tool === "text") {
+      const polys = textToPolys(textInput, pt[0], pt[1], textSize, stencilMode);
+      polys.forEach((p, idx) => addShape(`Texte "${textInput}" #${idx + 1}`, p, true));
+    }
+  }
 
-            {tool === "text" && (
-              <div className="mt-2 space-y-2 rounded bg-secondary/60 p-2.5 text-xs">
-                <div>
-                  <span className="label">Texte (cliquez sur la tôle pour poser)</span>
-                  <input className="field" value={textInput} onChange={(e) => setTextInput(e.target.value)} />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="label">Taille (mm)</span>
-                    <input className="field" type="number" min={15} max={600} value={textSize} onChange={(e) => setTextSize(+e.target.value)} />
-                  </div>
-                  <label className="mt-5 flex cursor-pointer items-center gap-1.5">
-                    <input type="checkbox" checked={stencilMode} onChange={(e) => setStencilMode(e.target.checked)} className="accent-primary" />
-                    <span>Ponts pochoir</span>
-                  </label>
-                </div>
-              </div>
-            )}
+  function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    if (isPanning) {
+      setPan([e.clientX - panOrigin.current[0], e.clientY - panOrigin.current[1]]);
+      return;
+    }
+    const rawPt = toBoardCoords(e.clientX, e.clientY, false);
+    const snapPt = toBoardCoords(e.clientX, e.clientY, true);
+    setCursorPt(snapPt);
 
-            <div className="mt-3 space-y-1.5 rounded bg-secondary/60 p-2 text-xs">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={mirrorH} onChange={(e) => setMirrorH(e.target.checked)} className="accent-primary" />
-                <span>Miroir temps réel Gauche / Droite</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={mirrorV} onChange={(e) => setMirrorV(e.target.checked)} className="accent-primary" />
-                <span>Miroir temps réel Haut / Bas</span>
-              </label>
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input type="checkbox" checked={snapGrid} onChange={(e) => setSnapGrid(e.target.checked)} className="accent-primary" />
-                  <span>Aimant grille (mm)</span>
-                </label>
-                <input type="number" min={1} max={100} value={gridStep} onChange={(e) => setGridStep(Math.max(1, +e.target.value))} className="w-16 rounded border border-border bg-background px-2 py-0.5 text-right font-mono" />
-              </div>
-            </div>
-          </section>
+    // Poignées tangentes de Bézier lors du glisser avec l'outil Plume (P)
+    if (tool === "pen" && draggingHandle && penAnchors.length > 0) {
+      setPenAnchors((prev) =>
+        prev.map((a, idx) => {
+          if (idx !== prev.length - 1) return a;
+          const dx = rawPt[0] - a.x;
+          const dy = rawPt[1] - a.y;
+          return { ...a, outX: a.x + dx, outY: a.y + dy, inX: a.x - dx, inY: a.y - dy };
+        }),
+      );
+      return;
+    }
 
-          {/* 2. Transformations & Propriétés de l'objet sélectionné */}
-          {selectedShape && (
-            <section className="panel border-primary/40">
-              <div className="step"><span className="step-n">★</span>Édition : {selectedShape.label}</div>
-              <div className="grid grid-cols-2 gap-1.5 text-xs">
-                <button className="btn-ghost" onClick={duplicateSelected}>Dupliquer (Ctrl+D)</button>
-                <button className="btn-ghost text-destructive" onClick={() => { commitShapes((p) => p.filter((x) => x.id !== selectedId)); setSelectedId(null); }}>Supprimer (Suppr)</button>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                <div className="flex gap-1">
-                  <input type="number" value={rotStep} onChange={(e) => setRotStep(+e.target.value)} className="field w-14" />
-                  <button className="btn-ghost flex-1 px-1" onClick={() => rotateSelected(rotStep)}>Pivoter °</button>
-                </div>
-                <div className="flex gap-1">
-                  <input type="number" value={scaleStep} onChange={(e) => setScaleStep(+e.target.value)} className="field w-16" />
-                  <button className="btn-ghost flex-1 px-1" onClick={() => scaleSelected(scaleStep)}>Échelle %</button>
-                </div>
-              </div>
-              <div className="mt-2 flex items-center gap-2 text-xs">
-                <span className="text-muted-foreground">Rosace ×</span>
-                <input type="number" min={2} max={36} value={radialCount} onChange={(e) => setRadialCount(Math.max(2, +e.target.value))} className="field w-16" />
-                <button className="btn-primary flex-1 text-xs" onClick={duplicateRadial}>Répéter en cercle</button>
-              </div>
-            </section>
-          )}
+    // Crayon libre (N)
+    if (tool === "pencil" && pencilPts.length > 0) {
+      setPencilPts((prev) => [...prev, rawPt]);
+      return;
+    }
 
-          {/* 3. Calque photo modèle (Décalque) */}
-          <section className="panel">
-            <div className="step"><span className="step-n">2</span>Calque photo modèle (Décalque)</div>
-            <label className="btn-ghost w-full cursor-pointer text-xs">
-              {refImg ? "Changer l'image modèle" : "Importer une photo à décalquer"}
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => onUploadRef(e.target.files?.[0])} />
-            </label>
-            {refImg && (
-              <div className="mt-2 space-y-2 text-xs">
-                <div>
-                  <span className="label">Opacité : {Math.round(refOpacity * 100)}%</span>
-                  <input type="range" min={0.1} max={1} step={0.05} value={refOpacity} onChange={(e) => setRefOpacity(+e.target.value)} className="w-full accent-primary" />
-                </div>
-                <div>
-                  <span className="label">Zoom modèle : {refScale}%</span>
-                  <input type="range" min={20} max={250} value={refScale} onChange={(e) => setRefScale(+e.target.value)} className="w-full accent-primary" />
-                </div>
-                <div>
-                  <span className="label">Rotation : {refRot}°</span>
-                  <input type="range" min={-45} max={45} step={0.5} value={refRot} onChange={(e) => setRefRot(+e.target.value)} className="w-full accent-primary" />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div><span className="label">Décalage X (mm)</span><input type="number" className="field" value={refX} onChange={(e) => setRefX(+e.target.value)} /></div>
-                  <div><span className="label">Décalage Y (mm)</span><input type="number" className="field" value={refY} onChange={(e) => setRefY(+e.target.value)} /></div>
-                </div>
-                <button className="btn-ghost w-full text-xs text-destructive" onClick={() => setRefImg(null)}>Retirer la photo modèle</button>
-              </div>
-            )}
-          </section>
+    // Transformations actives (Déplacement, Redimensionnement 8 poignées, Rotation, Édition de nœud)
+    if (!transformMode || !selectedId) return;
 
-          {/* 4. Dimensions tôle & Calques */}
-          <section className="panel">
-            <div className="step"><span className="step-n">3</span>Planche de travail & Calques</div>
-            <div className="grid grid-cols-3 gap-2">
-              <div><span className="label">Largeur</span><input className="field" type="number" min={100} value={sheetW} onChange={(e) => setSheetW(Math.max(50, +e.target.value))} /></div>
-              <div><span className="label">Hauteur</span><input className="field" type="number" min={100} value={sheetH} onChange={(e) => setSheetH(Math.max(50, +e.target.value))} /></div>
-              <div><span className="label">Marge</span><input className="field" type="number" min={0} value={margin} onChange={(e) => setMargin(Math.max(0, +e.target.value))} /></div>
-            </div>
-
-            {shapes.length > 0 && (
-              <div className="mt-3 max-h-40 space-y-1 overflow-y-auto text-xs">
-                <span className="label">Calques ({shapes.length}) :</span>
-                {shapes.map((s) => (
-                  <div
-                    key={s.id}
-                    onClick={() => setSelectedId(s.id)}
-                    className={`flex cursor-pointer items-center justify-between rounded px-2 py-1 ${selectedId === s.id ? "bg-primary/20 text-primary font-semibold" : "bg-secondary/50"}`}
-                  >
-                    <span className="truncate">{s.label} ({s.pts.length} pts)</span>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); commitShapes((p) => p.filter((x) => x.id !== s.id)); }}
-                      className="ml-2 text-destructive hover:underline"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </aside>
-
-        {/* Zone de dessin interactive avec Zoom & Pan */}
-        <main className="blueprint relative flex flex-col p-4">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-muted-foreground">
-            <span>Tôle : {sheetW} × {sheetH} mm · Contours : {allCuts.length} · Zoom : {Math.round(zoom * 100)}%</span>
-            <div className="flex items-center gap-1.5">
-              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setZoom((z) => Math.max(0.3, +(z - 0.25).toFixed(2)))}>-</button>
-              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => { setZoom(1); setPan([0, 0]); }}>100%</button>
-              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setZoom((z) => Math.min(6, +(z + 0.25).toFixed(2)))}>+</button>
-              {cursorPt && <span className="ml-2">X:{cursorPt[0].toFixed(0)} Y:{cursorPt[1].toFixed(0)} mm</span>}
-            </div>
-          </div>
-
-          <svg
-            ref={svgRef}
-            viewBox={`${vx} ${vy} ${vw} ${vh}`}
-            onWheel={(e) => {
-              e.preventDefault();
-              setZoom((z) => Math.max(0.3, Math.min(6, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))));
-            }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            className="mx-auto h-[calc(100vh-130px)] min-h-[450px] w-full cursor-crosshair select-none touch-none"
-          >
-            <rect x={0} y={0} width={sheetW} height={sheetH} className="fill-sheet stroke-foreground" strokeWidth={3 / zoom} />
-
-            {refImg && (
-              <g transform={`translate(${sheetW / 2 + refX}, ${sheetH / 2 + refY}) rotate(${refRot}) scale(${refScale / 100})`}>
-                <image href={refImg} x={-sheetW / 2} y={-sheetH / 2} width={sheetW} height={sheetH} opacity={refOpacity} preserveAspectRatio="xMidYMid meet" />
-              </g>
-            )}
-
-            {margin > 0 && (
-              <rect x={margin} y={margin} width={Math.max(0, sheetW - 2 * margin)} height={Math.max(0, sheetH - 2 * margin)} fill="none" className="stroke-dim" strokeWidth={1.5 / zoom} strokeDasharray="12 8" />
-            )}
-
-            {mirrorH && <line x1={sheetW / 2} y1={0} x2={sheetW / 2} y2={sheetH} stroke="#38bdf8" strokeWidth={1.5 / zoom} strokeDasharray="16 8" />}
-            {mirrorV && <line x1={0} y1={sheetH / 2} x2={sheetW} y2={sheetH / 2} stroke="#38bdf8" strokeWidth={1.5 / zoom} strokeDasharray="16 8" />}
-
-            {/* Copies miroirs */}
-            {allCuts.map((poly, idx) => (
-              <path key={idx} d={polyToPath(poly)} fill="rgba(249,115,22,0.10)" className="stroke-primary" strokeWidth={2 / zoom} />
-            ))}
-
-            {/* Formes maîtresses cliquables pour sélection / édition */}
-            {shapes.map((s) => {
-              const isSel = s.id === selectedId;
-              return (
-                <g key={s.id} onPointerDown={(e) => {
-                  if (tool === "select" || tool === "node") {
-                    e.stopPropagation();
-                    setSelectedId(s.id);
-                    if (tool === "select") setMoveShapeStart(toBoardCoords(e.clientX, e.clientY));
-                  }
-                }}>
-                  <path
-                    d={polyToPath(s.pts)}
-                    fill={isSel ? "rgba(56,189,248,0.18)" : "transparent"}
-                    stroke={isSel ? "#38bdf8" : "transparent"}
-                    strokeWidth={(isSel ? 3 : 8) / zoom}
-                    className={tool === "select" || tool === "node" ? "cursor-move" : ""}
-                  />
-                  {/* Poignées de nœuds (Outil Flèche blanche / A) */}
-                  {isSel && tool === "node" && s.pts.map(([nx, ny], idx) => (
-                    <rect
-                      key={idx}
-                      x={nx - 5 / zoom}
-                      y={ny - 5 / zoom}
-                      width={10 / zoom}
-                      height={10 / zoom}
-                      fill="#fff"
-                      stroke="#0284c7"
-                      strokeWidth={2 / zoom}
-                      className="cursor-pointer"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        setDragNodeIdx(idx);
-                      }}
-                    />
-                  ))}
-                </g>
-              );
-            })}
-
-            {/* Tracé en cours */}
-            {draftPts.length > 0 && (
-              <g>
-                <polyline
-                  points={[...draftPts, ...(cursorPt ? [cursorPt] : [])].map(([x, y]) => `${x},${y}`).join(" ")}
-                  fill="none"
-                  stroke="#22c55e"
-                  strokeWidth={2.5 / zoom}
-                />
-                {draftPts.map(([x, y], idx) => (
-                  <circle key={idx} cx={x} cy={y} r={(idx === 0 ? 8 : 5) / zoom} fill={idx === 0 ? "#ef4444" : "#22c55e"} />
-                ))}
-              </g>
-            )}
-
-            {/* Aperçu forme en cours de glisser */}
-            {dragStart && cursorPt && (
-              <g stroke="#22c55e" strokeWidth={2 / zoom} fill="none" strokeDasharray="8 6">
-                {tool === "rect" && (
-                  <rect x={Math.min(dragStart[0], cursorPt[0])} y={Math.min(dragStart[1], cursorPt[1])} width={Math.abs(cursorPt[0] - dragStart[0])} height={Math.abs(cursorPt[1] - dragStart[1])} />
-                )}
-                {tool === "circle" && (
-                  <circle cx={dragStart[0]} cy={dragStart[1]} r={Math.hypot(cursorPt[0] - dragStart[0], cursorPt[1] - dragStart[1])} />
-                )}
-                {tool === "polygon" && (() => {
-                  const r = Math.hypot(cursorPt[0] - dragStart[0], cursorPt[1] - dragStart[1]);
-                  const startA = Math.atan2(cursorPt[1] - dragStart[1], cursorPt[0] - dragStart[0]);
-                  const pts = Array.from({ length: polySides }, (_, i) => {
-                    const a = startA + (i / polySides) * Math.PI * 2;
-                    return `${dragStart[0] + Math.cos(a) * r},${dragStart[1] + Math.sin(a) * r}`;
-                  }).join(" ");
-                  return <polygon points={pts} />;
-                })()}
-              </g>
-            )}
-          </svg>
-        </main>
-      </div>
-    </div>
-  );
-}
+    if (transformMode.type === "node") {
+      setShapes((prev) =>
+        prev.map((s) =>
+          s.id === selectedId
+            ? { ...s, pts: s.pts.map((p, i) => (i === transformMode.nodeIdx ? snapPt : p)) }
+            : s,
+        ),
+      );
+    } else if (transformMode.type === "move") {
+      const dx = snapPt[0] - transformMode.startPt[0];
+      const dy = snapPt[1] - transformMode.startPt[1];
+      setShapes((prev) =>
+        prev.map((s) =>
+          s.id === selectedId ? { ...s, pts: transformMode.origPts.map(([x, y]) => [x + dx, y + dy]) } : s,
+        ),
+      );
+    } else if (transformMode.type === "rotate") {
+      const curAngle = Math.atan2(rawPt[1] - transformMode.center[1], rawPt[0] - transformMode.center[0]);
+      let delta = curAngle - transformMode.startAngle;
+      if (e.shiftKey) {
+        const step = (15 * Math.PI) / 180;
+        delta = Math.round(delta / step) * step;
+      }
+      const cos = Math.cos(delta), sin = Math.sin(delta);
+      const [cx, cy] = transformMode.center;
+      setShapes((prev) =>
+        prev.map((s) =>
+          s.id === selectedId
+            ? { ...s, pts: transformMode.origPts.map(([x, y]) => [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos]) }
+            : s,
+        ),
+      );
+    } else if (transformMode.type === "scale") {
+      const b = transformMode.origBox;
+      let { minX, minY, maxX, maxY } = b;
+      const h = transformMode.handle;
+      if (h.includes("w")) minX = snapPt[0];
+      if (h.includes("e")) maxX = snapPt[0];
+      if (h.includes("n")) minY = snapPt[1];
+      if (h.includes("s")) max
