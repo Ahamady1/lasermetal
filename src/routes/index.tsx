@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PRESETS, THICKNESSES, computeLayout, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
+  PRESETS, THICKNESSES, computeLayout, consumeStudioBridge, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
 } from "@/lib/cad";
 
 export const Route = createFileRoute("/")({
@@ -147,6 +147,15 @@ function App() {
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
+  useEffect(() => {
+  const incoming = consumeStudioBridge();
+  if (incoming && incoming.polys.length > 0) {
+    setTrace({ polys: incoming.polys, w: incoming.w, h: incoming.h });
+    setW(incoming.w);
+    setH(incoming.h);
+    setPreset("custom");
+  }
+}, []);
 
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
