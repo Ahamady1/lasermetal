@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import {
   PRESETS, THICKNESSES, computeLayout, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
@@ -268,6 +268,7 @@ function App() {
           <div className="h-3 w-3 rotate-45 bg-primary" />
           <h1 className="text-lg font-extrabold tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
           <span className="hidden font-mono text-xs text-muted-foreground sm:inline">CAO · découpe laser & plasma</span>
+          <Link to="/studio" className="btn-ghost text-xs border border-primary/40 text-primary">Atelier Dessin & Modélisation →</Link>
         </div>
         <div className="flex gap-2">
           <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>Export SVG</button>
