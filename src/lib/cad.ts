@@ -304,4 +304,286 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
 ];
 
 /** Bibliothèque de 10 modèles complets et rigides prêts pour la découpe laser/plasma. */
-export function generateLibraryMotif(type: LibraryMotifId): {
+export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: number; h: number } {
+  const polys: Poly[] = [];
+
+  if (type === "rosette") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    const rings = [140, 260, 385];
+    rings.forEach((r, idx) => {
+      const petals = (idx + 1) * 8;
+      for (let i = 0; i < petals; i++) {
+        const a0 = (i / petals) * Math.PI * 2;
+        const a1 = ((i + 0.72) / petals) * Math.PI * 2;
+        const am = (a0 + a1) / 2;
+        const rIn = r - 45, rOut = r + 45;
+        polys.push([
+          [cx + Math.cos(a0) * rIn, cy + Math.sin(a0) * rIn],
+          [cx + Math.cos(am) * rOut, cy + Math.sin(am) * rOut],
+          [cx + Math.cos(a1) * rIn, cy + Math.sin(a1) * rIn],
+          [cx + Math.cos(am) * (rIn - 20), cy + Math.sin(am) * (rIn - 20)],
+        ]);
+      }
+    });
+    return { polys, w, h };
+  }
+
+  if (type === "arche") {
+    const w = 900, h = 2100, cx = 450;
+    for (let col = 0; col < 5; col++) {
+      for (let row = 0; row < 10; row++) {
+        const x = 110 + col * 170;
+        const y = 420 + row * 155;
+        polys.push([
+          [x, y - 55],
+          [x + 62, y],
+          [x, y + 55],
+          [x - 62, y],
+        ]);
+      }
+    }
+    const rays = 11;
+    for (let i = 0; i < rays; i++) {
+      const a0 = Math.PI - (i / rays) * Math.PI + 0.03;
+      const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.03;
+      const rIn = 80, rOut = 340, baseY = 330;
+      polys.push([
+        [cx + Math.cos(a0) * rIn, baseY - Math.sin(a0) * rIn],
+        [cx + Math.cos(a0) * rOut, baseY - Math.sin(a0) * rOut],
+        [cx + Math.cos(a1) * rOut, baseY - Math.sin(a1) * rOut],
+        [cx + Math.cos(a1) * rIn, baseY - Math.sin(a1) * rIn],
+      ]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "moucharabieh") {
+    const w = 1000, h = 1000;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const cx = 120 + c * 190;
+        const cy = 120 + r * 190;
+        const star: Poly = [];
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const rad = k % 2 === 0 ? 74 : 34;
+          star.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+        }
+        polys.push(star);
+        if (r < 4 && c < 4) {
+          const mx = cx + 95, my = cy + 95;
+          polys.push([[mx, my - 28], [mx + 28, my], [mx, my + 28], [mx - 28, my]]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "arbre_vie") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    polys.push([[460, 740], [320, 650], [280, 520], [455, 560]]);
+    polys.push([[540, 740], [680, 650], [720, 520], [545, 560]]);
+    for (let i = -2; i <= 2; i++) {
+      const rx = cx + i * 75;
+      polys.push([[rx - 22, 830], [rx, 765], [rx + 22, 830], [rx, 865]]);
+    }
+    const leaves = 26;
+    for (let i = 0; i < leaves; i++) {
+      const a = Math.PI * 1.12 + (i / (leaves - 1)) * Math.PI * 0.76;
+      const dist = i % 2 === 0 ? 340 : 255;
+      const lx = cx + Math.cos(a) * dist;
+      const ly = cy + 40 + Math.sin(a) * dist;
+      const tilt = a + Math.PI / 2;
+      const cos = Math.cos(tilt), sin = Math.sin(tilt);
+      const leafLocal: Pt[] = [[0, -36], [22, 0], [0, 36], [-22, 0]];
+      polys.push(leafLocal.map(([px, py]) => [lx + px * cos - py * sin, ly + px * sin + py * cos]));
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "palmier") {
+    const w = 900, h = 2100, cx = 450, crownY = 620;
+    for (let row = 0; row < 8; row++) {
+      const y = 780 + row * 150;
+      const trunkHalf = 35 + row * 4;
+      polys.push([[90, y], [cx - trunkHalf, y - 20], [cx - trunkHalf, y + 85], [90, y + 105]]);
+      polys.push([[cx + trunkHalf, y - 20], [810, y], [810, y + 105], [cx + trunkHalf, y + 85]]);
+    }
+    const fronds = 13;
+    for (let i = 0; i < fronds; i++) {
+      const a = -Math.PI * 0.92 + (i / (fronds - 1)) * Math.PI * 0.84;
+      const rIn = 65, rOut = 370;
+      const da = 0.08;
+      polys.push([
+        [cx + Math.cos(a - da * 0.5) * rIn, crownY + Math.sin(a - da * 0.5) * rIn],
+        [cx + Math.cos(a - da) * (rOut * 0.7), crownY + Math.sin(a - da) * (rOut * 0.7)],
+        [cx + Math.cos(a) * rOut, crownY + Math.sin(a) * rOut],
+        [cx + Math.cos(a + da) * (rOut * 0.7), crownY + Math.sin(a + da) * (rOut * 0.7)],
+        [cx + Math.cos(a + da * 0.5) * rIn, crownY + Math.sin(a + da * 0.5) * rIn],
+      ]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "feuillage") {
+    const w = 900, h = 2100;
+    const leaves = [
+      { cx: 250, cy: 340, rx: 140, ry: 220, rot: -0.35 },
+      { cx: 650, cy: 480, rx: 150, ry: 240, rot: 0.35 },
+      { cx: 260, cy: 880, rx: 155, ry: 240, rot: -0.25 },
+      { cx: 640, cy: 1120, rx: 145, ry: 230, rot: 0.4 },
+      { cx: 270, cy: 1520, rx: 150, ry: 240, rot: -0.3 },
+      { cx: 630, cy: 1740, rx: 145, ry: 220, rot: 0.25 },
+    ];
+    for (const lf of leaves) {
+      const cos = Math.cos(lf.rot), sin = Math.sin(lf.rot);
+      for (const side of [-1, 1]) {
+        const half: Poly = [];
+        for (let i = 0; i <= 14; i++) {
+          const t = (i / 14) * Math.PI;
+          const lx = side * (12 + Math.sin(t) * (lf.rx - 12));
+          const ly = -Math.cos(t) * lf.ry;
+          half.push([lf.cx + lx * cos - ly * sin, lf.cy + lx * sin + ly * cos]);
+        }
+        polys.push(half);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "art_deco") {
+    const w = 900, h = 2100;
+    const rows = 5, cols = 2;
+    const cellW = 390, cellH = 380;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = 60 + c * cellW + cellW / 2;
+        const cy = 100 + (r + 1) * cellH;
+        const arcs = 4;
+        for (let aIdx = 0; aIdx < arcs; aIdx++) {
+          const rIn = 45 + aIdx * 72;
+          const rOut = rIn + 46;
+          const fan: Poly = [];
+          for (let i = 0; i <= 18; i++) {
+            const ang = Math.PI - (i / 18) * Math.PI;
+            fan.push([cx + Math.cos(ang) * rOut, cy - Math.sin(ang) * rOut]);
+          }
+          for (let i = 18; i >= 0; i--) {
+            const ang = Math.PI - (i / 18) * Math.PI;
+            fan.push([cx + Math.cos(ang) * rIn, cy - Math.sin(ang) * rIn]);
+          }
+          polys.push(fan);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "vagues") {
+    const w = 1200, h = 1000;
+    const bands = 7;
+    for (let b = 0; b < bands; b++) {
+      const baseY = 110 + b * 128;
+      const topPts: Poly = [];
+      const botPts: Poly = [];
+      const steps = 36;
+      for (let i = 0; i <= steps; i++) {
+        const x = 60 + (i / steps) * (w - 120);
+        const wave = Math.sin((i / steps) * Math.PI * 3 + b * 0.6) * 38;
+        topPts.push([x, baseY + wave - 34]);
+        botPts.unshift([x, baseY + wave + 34]);
+      }
+      polys.push([...topPts, ...botPts]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "nid_abeille") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    const stepX = 115, stepY = 100;
+    for (let row = -4; row <= 4; row++) {
+      for (let col = -4; col <= 4; col++) {
+        const hx = cx + col * stepX + (Math.abs(row) % 2 === 1 ? stepX / 2 : 0);
+        const hy = cy + row * stepY;
+        const dist = Math.hypot(hx - cx, hy - cy);
+        if (dist > 430) continue;
+        const rad = Math.max(18, 48 - dist * 0.065);
+        const hex: Poly = [];
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
+          hex.push([hx + Math.cos(a) * rad, hy + Math.sin(a) * rad]);
+        }
+        polys.push(hex);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  // "medaillon_porte" : Médaillon Central + Treillis Diamant haut et bas
+  const w = 900, h = 2100, cx = 450, cy = 1050;
+  [130, 250].forEach((r, idx) => {
+    const petals = (idx + 1) * 10;
+    for (let i = 0; i < petals; i++) {
+      const a0 = (i / petals) * Math.PI * 2;
+      const a1 = ((i + 0.72) / petals) * Math.PI * 2;
+      const am = (a0 + a1) / 2;
+      polys.push([
+        [cx + Math.cos(a0) * (r - 40), cy + Math.sin(a0) * (r - 40)],
+        [cx + Math.cos(am) * (r + 45), cy + Math.sin(am) * (r + 45)],
+        [cx + Math.cos(a1) * (r - 40), cy + Math.sin(a1) * (r - 40)],
+      ]);
+    }
+  });
+  for (let col = 0; col < 5; col++) {
+    for (let row = 0; row < 12; row++) {
+      const dx = 110 + col * 170;
+      const dy = 135 + row * 166;
+      if (Math.hypot(dx - cx, dy - cy) < 355) continue;
+      polys.push([
+        [dx, dy - 56],
+        [dx + 60, dy],
+        [dx, dy + 56],
+        [dx - 60, dy],
+      ]);
+    }
+  }
+  return { polys, w, h };
+}
+
+const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
+
+export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
+  const L: string[] = [
+    "0", "SECTION", "2", "HEADER",
+    "9", "$ACADVER", "1", "AC1015",
+    "9", "$INSUNITS", "70", "4",
+    "9", "$MEASUREMENT", "70", "1",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "ENTITIES",
+  ];
+  const floatSet = new Set(floatingIndices);
+  const add = (p: Poly, layer: string, color: number) => {
+    L.push("0", "LWPOLYLINE", "8", layer, "62", String(color), "90", String(p.length), "70", "1");
+    for (const [x, y] of p) L.push("10", f(x), "20", f(totalH - y));
+  };
+  add(outer, "CONTOUR_EXTERIEUR", 7);
+  cuts.forEach((c, idx) => {
+    if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
+    else add(c, "DECOUPE_INTERIEURE", 1);
+  });
+  L.push("0", "ENDSEC", "0", "EOF");
+  return L.join("\n") + "\n";
+}
+
+export const polyToPath = (p: Poly) =>
+  "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
+
+export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
+<g fill="none" stroke-width="0.2">
+<path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
+<path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
+</g>
+</svg>`;
+}
