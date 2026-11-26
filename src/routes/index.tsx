@@ -26,7 +26,7 @@ function loadImage(src: string) {
   });
 }
 
-async function fileToJpeg(file: File, max = 1280) {
+async function fileToJpeg(file: File, max = 1600) {
   const img = await loadImage(URL.createObjectURL(file));
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement("canvas");
@@ -34,7 +34,7 @@ async function fileToJpeg(file: File, max = 1280) {
   const ctx = c.getContext("2d")!;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.9);
+  return c.toDataURL("image/jpeg", 0.92);
 }
 
 function download(name: string, content: string, type: string) {
@@ -91,14 +91,21 @@ function App() {
   async function vectorize() {
     const src = drawing ?? source;
     if (!src) return;
-    setBusy("Vectorisation…");
+    setBusy("Vectorisation haute précision…");
     try {
       const img = await loadImage(src);
-      const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+      // Suréchantillonnage à 2200 px + léger flou pour gommer les pixels en escalier
+      const targetMax = 2200;
+      const k = targetMax / Math.max(img.width, img.height);
       const c = document.createElement("canvas");
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const ctx = c.getContext("2d")!;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.filter = "blur(1.2px)";
       ctx.drawImage(img, 0, 0, c.width, c.height);
+      ctx.filter = "none";
+
       const id = ctx.getImageData(0, 0, c.width, c.height);
       for (let i = 0; i < id.data.length; i += 4) {
         const l = 0.299 * id.data[i]! + 0.587 * id.data[i + 1]! + 0.114 * id.data[i + 2]!;
@@ -107,8 +114,14 @@ function App() {
       }
       const ImageTracer = (await import("imagetracerjs")).default;
       const td = ImageTracer.imagedataToTracedata(id, {
-        numberofcolors: 2, colorsampling: 0, pal: [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }],
-        ltres: 1, qtres: 1, pathomit: 12, rightangleenhance: true, blurradius: 0,
+        numberofcolors: 2,
+        colorsampling: 0,
+        pal: [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }],
+        ltres: 0.1,
+        qtres: 0.1,
+        pathomit: 16,
+        rightangleenhance: false,
+        blurradius: 0,
       });
       setTrace({ polys: tracedataToPolys(td), w: c.width, h: c.height });
     } catch { setErr("Échec de la vectorisation."); }
