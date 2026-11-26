@@ -18,22 +18,47 @@ export const reproduceMotif = createServerFn({ method: "POST" })
     return { data: o.data, mimeType: mt };
   })
   .handler(async ({ data }) => {
-    const { generateImage, GatewayError } = await import("@lovable.dev/ai-gateway");
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return { error: "Clé GEMINI_API_KEY manquante dans les paramètres du projet." };
+    }
+
     try {
-      const r = await generateImage({
-        model: "google/gemini-3-pro-image",
-        contents: [{ role: "user", parts: [{ text: PROMPT }, { inlineData: { mimeType: data.mimeType, data: data.data } }] }],
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: PROMPT },
+                { inlineData: { mimeType: data.mimeType, data: data.data } },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ["IMAGE"],
+          },
+        }),
       });
-      const b64 = r.data[0]?.b64_json;
-      if (!b64) return { error: "L'IA n'a pas renvoyé d'image. Essayez une autre photo." };
-      return { image: `data:image/png;base64,${b64}` };
-    } catch (e) {
-      if (e instanceof GatewayError) {
-        if (e.name === "PaymentRequiredError") return { error: "Crédits IA épuisés. Ajoutez des crédits à votre espace." };
-        if (e.name === "RateLimitError") return { error: "Trop de demandes, réessayez dans un instant." };
-        return { error: "Le service IA a échoué. Réessayez." };
+
+      const json = await res.json();
+      if (!res.ok) {
+        const msg = json?.error?.message || "Erreur API Google AI Studio.";
+        return { error: msg };
       }
-      throw e;
+
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find((p: any) => p.inlineData?.data);
+      if (!imgPart) {
+        return { error: "L'IA n'a pas renvoyé d'image. Essayez une autre photo." };
+      }
+
+      const outMime = imgPart.inlineData.mimeType || "image/png";
+      return { image: `data:${outMime};base64,${imgPart.inlineData.data}` };
+    } catch {
+      return { error: "Échec de connexion à Google AI Studio. Réessayez." };
     }
   });
-
