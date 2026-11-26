@@ -13,6 +13,8 @@ STRICT RULES:
 4. VIEWBOX: Set a crisp viewBox matching the exact aspect ratio of the pattern (e.g., viewBox="0 0 1000 2000" for a 1:2 vertical panel, or viewBox="0 0 1000 1000" for a square panel) and fill the frame cleanly.
 5. OUTPUT FORMAT: Output ONLY valid raw <svg>...</svg> XML code. Do NOT include markdown backticks (\`\`\`svg), comments, or explanations.`;
 
+const MODELS = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3-flash-preview"];
+
 export const reproduceMotif = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => {
     const o = d as { data?: unknown; mimeType?: unknown };
@@ -28,46 +30,55 @@ export const reproduceMotif = createServerFn({ method: "POST" })
       return { error: "Clé GEMINI_API_KEY manquante dans les paramètres du projet." };
     }
 
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: SVG_PROMPT },
-                { inlineData: { mimeType: data.mimeType, data: data.data } },
-              ],
+    let lastError = "Erreur API Google AI Studio.";
+
+    for (const model of MODELS) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: SVG_PROMPT },
+                  { inlineData: { mimeType: data.mimeType, data: data.data } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
             },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-          },
-        }),
-      });
+          }),
+        });
 
-      const json = await res.json();
-      if (!res.ok) {
-        const msg = json?.error?.message || "Erreur API Google AI Studio.";
-        return { error: msg };
+        const json = await res.json();
+        if (!res.ok) {
+          lastError = json?.error?.message || lastError;
+          // Si le modèle est surchargé (503) ou limité (429), on passe au modèle suivant
+          if (res.status === 503 || res.status === 429 || res.status === 404) continue;
+          return { error: lastError };
+        }
+
+        const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const svgMatch = rawText.match(/<svg[\s\S]*<\/svg>/i);
+        if (!svgMatch) {
+          lastError = "L'IA n'a pas pu reconstruire le tracé vectoriel.";
+          continue;
+        }
+
+        const cleanSvg = svgMatch[0].includes("xmlns=")
+          ? svgMatch[0]
+          : svgMatch[0].replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+
+        const base64Svg = Buffer.from(cleanSvg, "utf-8").toString("base64");
+        return { image: `data:image/svg+xml;base64,${base64Svg}` };
+      } catch {
+        lastError = "Échec de connexion à Google AI Studio.";
       }
-
-      const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      const svgMatch = rawText.match(/<svg[\s\S]*<\/svg>/i);
-      if (!svgMatch) {
-        return { error: "L'IA n'a pas pu reconstruire le tracé vectoriel. Réessayez." };
-      }
-
-      const cleanSvg = svgMatch[0].includes("xmlns=")
-        ? svgMatch[0]
-        : svgMatch[0].replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-
-      const base64Svg = Buffer.from(cleanSvg, "utf-8").toString("base64");
-      return { image: `data:image/svg+xml;base64,${base64Svg}` };
-    } catch {
-      return { error: "Échec de connexion à Google AI Studio. Réessayez." };
     }
+
+    return { error: `${lastError} Réessayez dans quelques secondes.` };
   });
