@@ -1,12 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 
-const PROMPT = `You are a CAD preparation assistant for laser/plasma cutting of decorative steel sheets.
-Reproduce the decorative pattern from this photo or sketch as a clean flat 2D technical drawing:
-- correct the perspective so the pattern is seen perfectly front-on and rectangular,
-- remove noise, shadows, texture, background, rust and defects,
-- output STRICTLY pure black (#000) shapes on pure white (#fff), no grey, no gradients, no text,
-- ultra-sharp crisp edges, smooth regular curves, symmetric where the original is symmetric,
-- the pattern must fill the whole image.`;
+const PROMPT = `You are a precision CAD/CAM technical draftsman preparing vector-ready artwork for CNC laser and plasma cutting of decorative sheet metal.
+Reconstruct the decorative pattern from this reference image into an exact, distortion-free 2D orthographic CAD blueprint:
+- GEOMETRIC CORRECTION: Fix all perspective distortion, lens warping, skew, and hand-drawn irregularities. Reconstruct circles and rings as mathematically true circles, straight lines as strictly horizontal/vertical/parallel, and repetitive motifs with uniform spacing and consistent bridge thickness.
+- EXACT SYMMETRY: Enforce strict bilateral and radial symmetry wherever the pattern is intended to be symmetrical.
+- CLEANLINESS: Completely remove shadows, perspective depth, metal reflections, background scenery, rust, noise, and surface textures.
+- STRICT MONOCHROME: Output ONLY solid pure black (#000000) shapes on a solid pure white (#FFFFFF) background. Zero grey tones, zero anti-aliasing blur, zero gradients, zero borders or text.
+- FULL BLEED: Crop tightly to the pattern boundaries so the design fills the entire canvas cleanly edge-to-edge.`;
 
 export const reproduceMotif = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => {
@@ -36,3 +36,4 @@ export const reproduceMotif = createServerFn({ method: "POST" })
       throw e;
     }
   });
+
