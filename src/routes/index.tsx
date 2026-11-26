@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import {
+  LIBRARY_MOTIFS,
+  type LibraryMotifId,
   PRESETS,
   THICKNESSES,
   computeLayout,
@@ -295,10 +297,10 @@ function App() {
     setTrace(res);
   }
 
-  function applyLibraryMotif(type: "moucharabieh" | "rosette" | "arche") {
-    setErr(null);
-    setTrace(generateLibraryMotif(type));
-  }
+  function applyLibraryMotif(type: LibraryMotifId) {
+  setErr(null);
+  setTrace(generateLibraryMotif(type));
+}
 
   function pickPreset(id: string) {
     setPreset(id);
@@ -435,13 +437,25 @@ function App() {
             )}
 
             {sourceTab === "library" && (
-              <div className="space-y-2 text-xs">
-                <p className="text-muted-foreground">Motifs vectoriels calibrés pour découpe laser/plasma :</p>
-                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("rosette")}>✦ Rosace géométrique concentrique</button>
-                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("moucharabieh")}>❖ Panneau Moucharabieh étoiles</button>
-                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("arche")}>⌂ Portail Arche & Losanges</button>
-              </div>
-            )}
+  <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1 text-xs">
+    <p className="text-muted-foreground">10 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
+    {["Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
+      <div key={cat} className="space-y-1.5">
+        <div className="font-semibold text-primary">{cat}</div>
+        {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => (
+          <button
+            key={m.id}
+            onClick={() => applyLibraryMotif(m.id)}
+            className="w-full rounded border border-border bg-secondary/60 px-3 py-2 text-left transition hover:border-primary hover:bg-secondary"
+          >
+            <div className="font-semibold text-foreground">{m.label}</div>
+            <div className="text-[11px] text-muted-foreground">{m.desc}</div>
+          </button>
+        ))}
+      </div>
+    ))}
+  </div>
+)}
 
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
