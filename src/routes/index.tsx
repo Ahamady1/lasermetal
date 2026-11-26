@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PRESETS, THICKNESSES, computeLayout, consumeStudioBridge, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
+  PRESETS, THICKNESSES, computeLayout, readStudioLive, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
 } from "@/lib/cad";
 
 export const Route = createFileRoute("/")({
@@ -147,16 +147,24 @@ function App() {
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
-  useEffect(() => {
-  const incoming = consumeStudioBridge();
-  if (incoming && incoming.polys.length > 0) {
-    setTrace({ polys: incoming.polys, w: incoming.w, h: incoming.h });
-    setW(incoming.w);
-    setH(incoming.h);
-    setPreset("custom");
-  }
-}, []);
-
+    useEffect(() => {
+    const syncFromStudio = () => {
+      const live = readStudioLive();
+      if (live && live.polys.length > 0) {
+        setTrace({ polys: live.polys, w: live.w, h: live.h });
+        setW(live.w);
+        setH(live.h);
+        setPreset("custom");
+      }
+    };
+    syncFromStudio();
+    window.addEventListener("focus", syncFromStudio);
+    window.addEventListener("storage", syncFromStudio);
+    return () => {
+      window.removeEventListener("focus", syncFromStudio);
+      window.removeEventListener("storage", syncFromStudio);
+    };
+  }, []);
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
