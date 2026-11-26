@@ -65,24 +65,78 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   };
 }
 
-/** Converts imagetracerjs tracedata into closed polygons of the dark layers. */
+/** Lissage sélectif : adoucit les courbes sans arrondir les pointes vives (< 105°). */
+function smoothClosedPoly(pts: Poly): Poly {
+  const n = pts.length;
+  if (n < 6) return pts;
+  const out: Poly = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n];
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % n];
+    const v1x = p0[0] - p1[0], v1y = p0[1] - p1[1];
+    const v2x = p2[0] - p1[0], v2y = p2[1] - p1[1];
+    const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+    if (l1 < 1e-4 || l2 < 1e-4) continue;
+    const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
+    // Si l'angle est vif (pointe de losange/feuille), on garde le sommet exact
+    if (cosA > -0.25) {
+      out.push(p1);
+    } else {
+      // Sinon c'est une courbe : lissage doux
+      out.push([
+        0.2 * p0[0] + 0.6 * p1[0] + 0.2 * p2[0],
+        0.2 * p0[1] + 0.6 * p1[1] + 0.2 * p2[1],
+      ]);
+    }
+  }
+  return out;
+}
+
+/** Calcule l'aire signée d'un polygone pour filtrer les micro-poussières. */
+function polyArea(pts: Poly): number {
+  let area = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+  }
+  return Math.abs(area / 2);
+}
+
+/** Converts imagetracerjs tracedata into smooth closed polygons of the cutouts. */
 export function tracedataToPolys(td: any): Poly[] {
   const out: Poly[] = [];
+  // On trace les ajours blancs (luminance > 128) pour éviter le double contour du cadre noir
+  const targetBright = td.palette.some((c: any) => c && 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 128);
+
   td.layers.forEach((layer: any[], i: number) => {
     const c = td.palette[i];
-    if (!c || 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 128) return;
+    if (!c) return;
+    const lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    if (targetBright ? lum <= 128 : lum > 128) return;
+
     for (const path of layer) {
       const pts: Poly = [];
       for (const s of path.segments) {
         if (pts.length === 0) pts.push([s.x1, s.y1]);
         if (s.type === "Q") {
-          for (const k of [0.25, 0.5, 0.75, 1]) {
+          // 16 subdivisions au lieu de 4 pour des courbes parfaitement rondes
+          const steps = 16;
+          for (let step = 1; step <= steps; step++) {
+            const k = step / steps;
             const a = (1 - k) ** 2, b = 2 * (1 - k) * k, d = k * k;
             pts.push([a * s.x1 + b * s.x2 + d * s.x3, a * s.y1 + b * s.y2 + d * s.y3]);
           }
-        } else pts.push([s.x2, s.y2]);
+        } else {
+          pts.push([s.x2, s.y2]);
+        }
       }
-      if (pts.length > 2) out.push(pts);
+      // Supprime le dernier point s'il est identique au premier
+      if (pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.01) {
+        pts.pop();
+      }
+      if (pts.length > 3 && polyArea(pts) > 4) {
+        out.push(smoothClosedPoly(smoothClosedPoly(pts)));
+      }
     }
   });
   return out;
