@@ -106,7 +106,6 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   const outer = rect(0, 0, o.w, o.h);
   const inner = rect(o.margin, o.margin, o.w - o.margin, o.h - o.margin);
 
-  // Calcul longueur de coupe (m) et surface ajourée (m²)
   let totalCutMm = polyPerimeter(outer);
   let totalCutAreaMm2 = 0;
   for (const c of cuts) {
@@ -114,7 +113,6 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     totalCutAreaMm2 += polyArea(c);
   }
 
-  // Détection des îlots flottants (un contour fermé entièrement contenu dans un autre contour fermé)
   const floatingIndices: number[] = [];
   if (cuts.length <= 450) {
     const areas = cuts.map(polyArea);
@@ -280,106 +278,30 @@ export function generateStencilTextPolys(text: string, stencilBridge = true): { 
   return { polys, w, h };
 }
 
-/** Bibliothèque de motifs géométriques de ferronnerie prêts à découper. */
-export function generateLibraryMotif(type: "moucharabieh" | "rosette" | "arche"): { polys: Poly[]; w: number; h: number } {
-  const polys: Poly[] = [];
-  if (type === "rosette") {
-    const w = 1000, h = 1000, cx = 500, cy = 500;
-    const rings = [140, 260, 380];
-    rings.forEach((r, idx) => {
-      const petals = (idx + 1) * 8;
-      for (let i = 0; i < petals; i++) {
-        const a0 = (i / petals) * Math.PI * 2;
-        const a1 = ((i + 0.72) / petals) * Math.PI * 2;
-        const am = (a0 + a1) / 2;
-        const rIn = r - 45, rOut = r + 45;
-        polys.push([
-          [cx + Math.cos(a0) * rIn, cy + Math.sin(a0) * rIn],
-          [cx + Math.cos(am) * rOut, cy + Math.sin(am) * rOut],
-          [cx + Math.cos(a1) * rIn, cy + Math.sin(a1) * rIn],
-          [cx + Math.cos(am) * (rIn - 22), cy + Math.sin(am) * (rIn - 22)],
-        ]);
-      }
-    });
-    return { polys, w, h };
-  }
+export type LibraryMotifId =
+  | "rosette"
+  | "moucharabieh"
+  | "arche"
+  | "arbre_vie"
+  | "palmier"
+  | "feuillage"
+  | "art_deco"
+  | "vagues"
+  | "nid_abeille"
+  | "medaillon_porte";
 
-  if (type === "arche") {
-    const w = 900, h = 2000, cx = 450;
-    for (let col = 0; col < 5; col++) {
-      for (let row = 0; row < 10; row++) {
-        const x = 110 + col * 170;
-        const y = 380 + row * 155;
-        polys.push([
-          [x, y - 55],
-          [x + 62, y],
-          [x, y + 55],
-          [x - 62, y],
-        ]);
-      }
-    }
-    const arch: Poly = [[120, 310]];
-    for (let i = 0; i <= 24; i++) {
-      const a = Math.PI - (i / 24) * Math.PI;
-      arch.push([cx + Math.cos(a) * 330, 310 - Math.sin(a) * 210]);
-    }
-    arch.push([780, 310]);
-    polys.push(arch);
-    return { polys, w, h };
-  }
+export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: string; desc: string }[] = [
+  { id: "medaillon_porte", label: "Médaillon Central & Treillis (Porte)", category: "Portes & Portails", desc: "Rosace centrale entourée d'un maillage diamant" },
+  { id: "arche", label: "Portail Arche Mauresque & Losanges", category: "Portes & Portails", desc: "Coupole ajourée et grille géométrique" },
+  { id: "palmier", label: "Palmier Tropical & Rayons", category: "Portes & Portails", desc: "Grand panneau vertical avec palmes rayonnantes" },
+  { id: "feuillage", label: "Feuillage Moderne / Claustra", category: "Portes & Portails", desc: "Feuilles stylisées avec nervures ajourées" },
+  { id: "art_deco", label: "Art Déco Éventails & Arcs", category: "Portes & Portails", desc: "Éventails géométriques superposés" },
+  { id: "arbre_vie", label: "Arbre de Vie Circulaire", category: "Médaillons & Rosaces", desc: "Branches et racines reliées au cadre" },
+  { id: "rosette", label: "Rosace Solaire 3 Couronnes", category: "Médaillons & Rosaces", desc: "Étoile rayonnante symétrique" },
+  { id: "moucharabieh", label: "Moucharabieh Étoiles 8 Branches", category: "Grilles & Garde-corps", desc: "Grille orientale traditionnelle" },
+  { id: "vagues", label: "Ondes & Vagues Dynamiques", category: "Grilles & Garde-corps", desc: "Idéal balcon et garde-corps" },
+  { id: "nid_abeille", label: "Alvéoles Nid d'Abeille", category: "Grilles & Garde-corps", desc: "Hexagones dégradés modernes" },
+];
 
-  // Moucharabieh géométrique
-  const w = 1000, h = 1000;
-  for (let r = 0; r < 5; r++) {
-    for (let c = 0; c < 5; c++) {
-      const cx = 120 + c * 190;
-      const cy = 120 + r * 190;
-      const star: Poly = [];
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2;
-        const rad = k % 2 === 0 ? 74 : 34;
-        star.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
-      }
-      polys.push(star);
-    }
-  }
-  return { polys, w, h };
-}
-
-const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
-
-export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
-  const L: string[] = [
-    "0", "SECTION", "2", "HEADER",
-    "9", "$ACADVER", "1", "AC1015",
-    "9", "$INSUNITS", "70", "4",
-    "9", "$MEASUREMENT", "70", "1",
-    "0", "ENDSEC",
-    "0", "SECTION", "2", "ENTITIES",
-  ];
-  const floatSet = new Set(floatingIndices);
-  const add = (p: Poly, layer: string, color: number) => {
-    L.push("0", "LWPOLYLINE", "8", layer, "62", String(color), "90", String(p.length), "70", "1");
-    for (const [x, y] of p) L.push("10", f(x), "20", f(totalH - y));
-  };
-  add(outer, "CONTOUR_EXTERIEUR", 7);
-  cuts.forEach((c, idx) => {
-    if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
-    else add(c, "DECOUPE_INTERIEURE", 1);
-  });
-  L.push("0", "ENDSEC", "0", "EOF");
-  return L.join("\n") + "\n";
-}
-
-export const polyToPath = (p: Poly) =>
-  "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
-
-export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
-<g fill="none" stroke-width="0.2">
-<path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
-<path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
-</g>
-</svg>`;
-}
+/** Bibliothèque de 10 modèles complets et rigides prêts pour la découpe laser/plasma. */
+export function generateLibraryMotif(type: LibraryMotifId): {
