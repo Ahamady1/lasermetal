@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PRESETS, THICKNESSES, computeLayout, readStudioLive, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
+  PRESETS, THICKNESSES, computeLayout, polyToPath, readStudioLive, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
 } from "@/lib/cad";
 
 export const Route = createFileRoute("/")({
@@ -38,7 +38,6 @@ function download(name: string, content: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Résout un système linéaire 8x8 pour calculer la matrice d'homographie (perspective 4 points). */
 function computeHomography(src: Pt[], dst: Pt[]): number[] {
   const A: number[][] = [];
   const B: number[] = [];
@@ -71,7 +70,6 @@ function computeHomography(src: Pt[], dst: Pt[]): number[] {
   return h;
 }
 
-/** Redresse une image selon 4 coins normalisés [0..1] (Haut-Gauche, Haut-Droit, Bas-Droit, Bas-Gauche). */
 async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<string> {
   const img = await loadImage(srcUrl);
   const sw = img.width, sh = img.height;
@@ -89,7 +87,6 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
   dh = Math.max(100, Math.round(dh * scale));
 
   const dstPts: Pt[] = [[0, 0], [dw, 0], [dw, dh], [0, dh]];
-  // Homographie inverse (Destination -> Source) pour échantillonnage bilinéaire propre
   const H = computeHomography(dstPts, srcPts);
 
   const sCanvas = document.createElement("canvas");
@@ -147,7 +144,19 @@ function App() {
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
-    useEffect(() => {
+  const [studioSynced, setStudioSynced] = useState(false);
+
+  const [preset, setPreset] = useState("p1");
+  const [w, setW] = useState(900);
+  const [h, setH] = useState(2100);
+  const [angle, setAngle] = useState(0);
+  const [margin, setMargin] = useState(30);
+  const [mode, setMode] = useState<"fit" | "tile">("fit");
+  const [tileW, setTileW] = useState(300);
+  const [thick, setThick] = useState<number>(2);
+
+  // SYNCHRONISATION AUTOMATIQUE DEPUIS L'ATELIER STUDIO AI (/studio)
+  useEffect(() => {
     const syncFromStudio = () => {
       const live = readStudioLive();
       if (live && live.polys.length > 0) {
@@ -155,6 +164,7 @@ function App() {
         setW(live.w);
         setH(live.h);
         setPreset("custom");
+        setStudioSynced(true);
       }
     };
     syncFromStudio();
@@ -165,14 +175,6 @@ function App() {
       window.removeEventListener("storage", syncFromStudio);
     };
   }, []);
-  const [preset, setPreset] = useState("p1");
-  const [w, setW] = useState(900);
-  const [h, setH] = useState(2100);
-  const [angle, setAngle] = useState(0);
-  const [margin, setMargin] = useState(30);
-  const [mode, setMode] = useState<"fit" | "tile">("fit");
-  const [tileW, setTileW] = useState(300);
-  const [thick, setThick] = useState<number>(2);
 
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair ? angle : 0;
@@ -185,7 +187,7 @@ function App() {
 
   async function onFile(f?: File) {
     if (!f) return;
-    setErr(null); setTrace(null); setRectified(null);
+    setErr(null); setTrace(null); setRectified(null); setStudioSynced(false);
     setCorners([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
     const res = await fileToDataUrl(f);
     setSource(res.url);
@@ -213,7 +215,7 @@ function App() {
   async function vectorize() {
     const src = rectified ?? source;
     if (!src) return;
-    setBusy("Vectorisation haute précision…"); setErr(null);
+    setBusy("Vectorisation haute précision…"); setErr(null); setStudioSynced(false);
     try {
       const img = await loadImage(src);
       const targetMax = 2200;
@@ -284,8 +286,9 @@ function App() {
         <div className="flex items-center gap-3">
           <div className="h-3 w-3 rotate-45 bg-primary" />
           <h1 className="text-lg font-extrabold tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
-          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">CAO · découpe laser & plasma</span>
-          <Link to="/studio" className="btn-ghost text-xs border border-primary/40 text-primary">Atelier Dessin & Modélisation →</Link>
+          <Link to="/studio" className="rounded bg-[#ff9a00] px-3 py-1 text-xs font-bold text-[#1e1e1e] hover:bg-[#ffb03a]">
+            Ouvrir Studio Illustrator (Ai) →
+          </Link>
         </div>
         <div className="flex gap-2">
           <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>Export SVG</button>
@@ -295,6 +298,12 @@ function App() {
 
       <div className="grid flex-1 lg:grid-cols-[380px_1fr]">
         <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
+          {studioSynced && (
+            <div className="rounded border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs text-emerald-300">
+              ✓ Dessin synchronisé automatiquement depuis le <strong>Studio Illustrator</strong>.
+            </div>
+          )}
+
           <section className="panel">
             <div className="step"><span className="step-n">1</span>Import & redressement 4 coins</div>
             <label className="btn-ghost w-full cursor-pointer">
@@ -421,7 +430,7 @@ function App() {
             {trace && <span>Motif : {layout.motifW.toFixed(0)} × {layout.motifH.toFixed(0)} mm{mode === "tile" && ` · ${layout.cols}×${layout.rows}`}</span>}
           </div>
           <Preview layout={layout} w={w} h={h} margin={margin} />
-          {!trace && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-sm text-muted-foreground">Importez un motif puis vectorisez-le pour le voir sur la tôle.</p>}
+          {!trace && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-sm text-muted-foreground">Importez un motif ou dessinez dans le Studio Illustrator (Ai) pour le voir sur la tôle.</p>}
         </main>
       </div>
     </div>
