@@ -179,4 +179,22 @@ export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): str
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
 </g>
 </svg>`;
+  const BRIDGE_KEY = "lasermetal_studio_bridge_v1";
+
+export function sendStudioToMain(polys: Poly[], w: number, h: number) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(BRIDGE_KEY, JSON.stringify({ polys, w, h, ts: Date.now() }));
+}
+
+export function consumeStudioBridge(): { polys: Poly[]; w: number; h: number } | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(BRIDGE_KEY);
+  if (!raw) return null;
+  localStorage.removeItem(BRIDGE_KEY);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 }
