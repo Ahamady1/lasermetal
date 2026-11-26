@@ -135,7 +135,11 @@ export function tracedataToPolys(td: any): Poly[] {
         pts.pop();
       }
       if (pts.length > 3 && polyArea(pts) > 4) {
-        out.push(smoothClosedPoly(smoothClosedPoly(pts)));
+        let smoothed = pts;
+for (let pass = 0; pass < 6; pass++) {
+  smoothed = smoothClosedPoly(smoothed);
+}
+out.push(smoothed);
       }
     }
   });
