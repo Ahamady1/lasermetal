@@ -102,7 +102,7 @@ function App() {
       const ctx = c.getContext("2d")!;
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, c.width, c.height);
-      ctx.filter = "blur(1.2px)";
+      ctx.filter = "blur(3px)";
       ctx.drawImage(img, 0, 0, c.width, c.height);
       ctx.filter = "none";
 
@@ -117,8 +117,8 @@ function App() {
         numberofcolors: 2,
         colorsampling: 0,
         pal: [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }],
-        ltres: 0.1,
-        qtres: 0.1,
+        ltres: 0.8,
+        qtres: 0.8,
         pathomit: 16,
         rightangleenhance: false,
         blurradius: 0,
