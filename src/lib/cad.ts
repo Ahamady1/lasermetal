@@ -15,7 +15,7 @@ export const PRESETS: Preset[] = [
 ];
 
 export const THICKNESSES = [1.5, 2, 3, 4] as const;
-export const STEEL_DENSITY = 7.85; // kg/dm³
+export const STEEL_DENSITY = 7.85;
 
 export function sheetStats(w: number, h: number, t: number) {
   const area = (w * h) / 1e6;
@@ -65,47 +65,35 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   };
 }
 
-/** Lissage sélectif : adoucit les courbes sans arrondir les pointes vives (< 105°). */
 function smoothClosedPoly(pts: Poly): Poly {
   const n = pts.length;
   if (n < 6) return pts;
   const out: Poly = [];
   for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n];
-    const p1 = pts[i];
-    const p2 = pts[(i + 1) % n];
+    const p0 = pts[(i - 1 + n) % n]!;
+    const p1 = pts[i]!;
+    const p2 = pts[(i + 1) % n]!;
     const v1x = p0[0] - p1[0], v1y = p0[1] - p1[1];
     const v2x = p2[0] - p1[0], v2y = p2[1] - p1[1];
     const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
     if (l1 < 1e-4 || l2 < 1e-4) continue;
     const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
-    // Si l'angle est vif (pointe de losange/feuille), on garde le sommet exact
-    if (cosA > -0.25) {
-      out.push(p1);
-    } else {
-      // Sinon c'est une courbe : lissage doux
-      out.push([
-        0.2 * p0[0] + 0.6 * p1[0] + 0.2 * p2[0],
-        0.2 * p0[1] + 0.6 * p1[1] + 0.2 * p2[1],
-      ]);
-    }
+    if (cosA > -0.25) out.push(p1);
+    else out.push([0.2 * p0[0] + 0.6 * p1[0] + 0.2 * p2[0], 0.2 * p0[1] + 0.6 * p1[1] + 0.2 * p2[1]]);
   }
   return out;
 }
 
-/** Calcule l'aire signée d'un polygone pour filtrer les micro-poussières. */
 function polyArea(pts: Poly): number {
   let area = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+    area += (pts[j]![0] + pts[i]![0]) * (pts[j]![1] - pts[i]![1]);
   }
   return Math.abs(area / 2);
 }
 
-/** Converts imagetracerjs tracedata into smooth closed polygons of the cutouts. */
 export function tracedataToPolys(td: any): Poly[] {
   const out: Poly[] = [];
-  // On trace les ajours blancs (luminance > 128) pour éviter le double contour du cadre noir
   const targetBright = td.palette.some((c: any) => c && 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 128);
 
   td.layers.forEach((layer: any[], i: number) => {
@@ -119,36 +107,65 @@ export function tracedataToPolys(td: any): Poly[] {
       for (const s of path.segments) {
         if (pts.length === 0) pts.push([s.x1, s.y1]);
         if (s.type === "Q") {
-          // 16 subdivisions au lieu de 4 pour des courbes parfaitement rondes
           const steps = 16;
           for (let step = 1; step <= steps; step++) {
             const k = step / steps;
             const a = (1 - k) ** 2, b = 2 * (1 - k) * k, d = k * k;
             pts.push([a * s.x1 + b * s.x2 + d * s.x3, a * s.y1 + b * s.y2 + d * s.y3]);
           }
-        } else {
-          pts.push([s.x2, s.y2]);
-        }
+        } else pts.push([s.x2, s.y2]);
       }
-      // Supprime le dernier point s'il est identique au premier
-      if (pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.01) {
+      if (pts.length > 2 && Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) < 0.01) {
         pts.pop();
       }
       if (pts.length > 3 && polyArea(pts) > 4) {
         let smoothed = pts;
-for (let pass = 0; pass < 6; pass++) {
-  smoothed = smoothClosedPoly(smoothed);
-}
-out.push(smoothed);
+        for (let pass = 0; pass < 5; pass++) smoothed = smoothClosedPoly(smoothed);
+        out.push(smoothed);
       }
     }
   });
   return out;
 }
 
+/** Décalage parallèle (Offset en mm) d'un polygone fermé, comme "Décalage" dans Illustrator. */
+export function offsetPolygon(pts: Poly, deltaMm: number): Poly {
+  const n = pts.length;
+  if (n < 3 || Math.abs(deltaMm) < 0.01) return pts;
+  let signedArea = 0;
+  for (let i = 0; i < n; i++) {
+    const p1 = pts[i]!, p2 = pts[(i + 1) % n]!;
+    signedArea += p1[0] * p2[1] - p2[0] * p1[1];
+  }
+  const sign = signedArea >= 0 ? 1 : -1;
+  const d = deltaMm * sign;
+  const out: Poly = [];
+
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n]!;
+    const p1 = pts[i]!;
+    const p2 = pts[(i + 1) % n]!;
+    const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1];
+    const e2x = p2[0] - p1[0], e2y = p2[1] - p1[1];
+    const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1;
+    const n1x = (e1y / l1) * d, n1y = (-e1x / l1) * d;
+    const n2x = (e2y / l2) * d, n2y = (-e2x / l2) * d;
+    let bx = n1x + n2x, by = n1y + n2y;
+    const bl = Math.hypot(bx, by);
+    if (bl < 1e-4) {
+      out.push([p1[0] + n1x, p1[1] + n1y]);
+    } else {
+      bx /= bl; by /= bl;
+      const dot = (bx * n1x + by * n1y) / (Math.abs(d) || 1);
+      const miter = Math.min(Math.abs(d) / Math.max(0.25, dot), Math.abs(d) * 3);
+      out.push([p1[0] + bx * miter, p1[1] + by * miter]);
+    }
+  }
+  return out;
+}
+
 const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
-/** DXF (mm, $INSUNITS=4), closed LWPOLYLINE entities, Y axis flipped to DXF convention. */
 export function toDXF(outer: Poly, cuts: Poly[], totalH: number): string {
   const L: string[] = [
     "0", "SECTION", "2", "HEADER",
@@ -179,22 +196,36 @@ export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): str
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
 </g>
 </svg>`;
-  const BRIDGE_KEY = "lasermetal_studio_bridge_v1";
-
-export function sendStudioToMain(polys: Poly[], w: number, h: number) {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(BRIDGE_KEY, JSON.stringify({ polys, w, h, ts: Date.now() }));
 }
 
-export function consumeStudioBridge(): { polys: Poly[]; w: number; h: number } | null {
-  if (typeof window === "undefined") return null;
-  const raw = localStorage.getItem(BRIDGE_KEY);
-  if (!raw) return null;
-  localStorage.removeItem(BRIDGE_KEY);
+const LIVE_SYNC_KEY = "lasermetal_studio_live_v2";
+
+export type StudioSyncPayload = {
+  polys: Poly[];
+  w: number;
+  h: number;
+  updatedAt: number;
+};
+
+/** Sauvegarde en temps réel l'état de l'atelier pour synchronisation automatique avec la page principale. */
+export function syncStudioLive(polys: Poly[], w: number, h: number) {
+  if (typeof window === "undefined") return;
   try {
+    const payload: StudioSyncPayload = { polys, w, h, updatedAt: Date.now() };
+    localStorage.setItem(LIVE_SYNC_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function readStudioLive(): StudioSyncPayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(LIVE_SYNC_KEY);
+    if (!raw) return null;
     return JSON.parse(raw);
   } catch {
     return null;
   }
 }
-}
+  
