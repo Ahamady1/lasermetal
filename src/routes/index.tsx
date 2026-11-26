@@ -1,20 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { reproduceMotif } from "@/lib/ai.functions";
+import { useMemo, useRef, useState } from "react";
 import {
-  PRESETS, THICKNESSES, computeLayout, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly,
+  PRESETS, THICKNESSES, computeLayout, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
 } from "@/lib/cad";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "LaserMetal Pro — CAO découpe laser & plasma" },
-      { name: "description", content: "Reproduisez un motif par IA, dimensionnez votre tôle en mm et exportez en DXF/SVG à l'échelle 1:1." },
-      { property: "og:title", content: "LaserMetal Pro — CAO découpe laser & plasma" },
-      { property: "og:description", content: "Motifs décoratifs en tôle : IA, dimensions exactes, poids acier et export DXF 1:1." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
+      { name: "description", content: "Redressez la perspective, dimensionnez votre tôle en mm et exportez en DXF/SVG à l'échelle 1:1." },
     ],
   }),
   component: App,
@@ -26,7 +20,7 @@ function loadImage(src: string) {
   });
 }
 
-async function fileToJpeg(file: File, max = 1600) {
+async function fileToDataUrl(file: File, max = 1800) {
   const img = await loadImage(URL.createObjectURL(file));
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement("canvas");
@@ -34,7 +28,7 @@ async function fileToJpeg(file: File, max = 1600) {
   const ctx = c.getContext("2d")!;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.92);
+  return { url: c.toDataURL("image/png"), w: c.width, h: c.height };
 }
 
 function download(name: string, content: string, type: string) {
@@ -44,13 +38,112 @@ function download(name: string, content: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/** Résout un système linéaire 8x8 pour calculer la matrice d'homographie (perspective 4 points). */
+function computeHomography(src: Pt[], dst: Pt[]): number[] {
+  const A: number[][] = [];
+  const B: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const [xs, ys] = src[i]!;
+    const [xd, yd] = dst[i]!;
+    A.push([xs, ys, 1, 0, 0, 0, -xd * xs, -xd * ys]);
+    B.push(xd);
+    A.push([0, 0, 0, xs, ys, 1, -yd * xs, -yd * ys]);
+    B.push(yd);
+  }
+  const n = 8;
+  for (let i = 0; i < n; i++) {
+    let maxRow = i;
+    for (let k = i + 1; k < n; k++) if (Math.abs(A[k]![i]!) > Math.abs(A[maxRow]![i]!)) maxRow = k;
+    [A[i], A[maxRow]] = [A[maxRow]!, A[i]!];
+    [B[i], B[maxRow]] = [B[maxRow]!, B[i]!];
+    for (let k = i + 1; k < n; k++) {
+      const f = A[k]![i]! / A[i]![i]!;
+      for (let j = i; j < n; j++) A[k]![j]! -= f * A[i]![j]!;
+      B[k]! -= f * B[i]!;
+    }
+  }
+  const h = new Array<number>(9).fill(1);
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = B[i]!;
+    for (let j = i + 1; j < n; j++) sum -= A[i]![j]! * h[j]!;
+    h[i] = sum / A[i]![i]!;
+  }
+  return h;
+}
+
+/** Redresse une image selon 4 coins normalisés [0..1] (Haut-Gauche, Haut-Droit, Bas-Droit, Bas-Gauche). */
+async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<string> {
+  const img = await loadImage(srcUrl);
+  const sw = img.width, sh = img.height;
+  const srcPts: Pt[] = cornersNorm.map(([nx, ny]) => [nx * sw, ny * sh]);
+
+  const topW = Math.hypot(srcPts[1]![0] - srcPts[0]![0], srcPts[1]![1] - srcPts[0]![1]);
+  const botW = Math.hypot(srcPts[2]![0] - srcPts[3]![0], srcPts[2]![1] - srcPts[3]![1]);
+  const leftH = Math.hypot(srcPts[3]![0] - srcPts[0]![0], srcPts[3]![1] - srcPts[0]![1]);
+  const rightH = Math.hypot(srcPts[2]![0] - srcPts[1]![0], srcPts[2]![1] - srcPts[1]![1]);
+
+  let dw = Math.round(Math.max(topW, botW));
+  let dh = Math.round(Math.max(leftH, rightH));
+  const scale = Math.min(1800 / Math.max(dw, dh, 1), 2);
+  dw = Math.max(100, Math.round(dw * scale));
+  dh = Math.max(100, Math.round(dh * scale));
+
+  const dstPts: Pt[] = [[0, 0], [dw, 0], [dw, dh], [0, dh]];
+  // Homographie inverse (Destination -> Source) pour échantillonnage bilinéaire propre
+  const H = computeHomography(dstPts, srcPts);
+
+  const sCanvas = document.createElement("canvas");
+  sCanvas.width = sw; sCanvas.height = sh;
+  const sCtx = sCanvas.getContext("2d")!;
+  sCtx.drawImage(img, 0, 0);
+  const sData = sCtx.getImageData(0, 0, sw, sh).data;
+
+  const dCanvas = document.createElement("canvas");
+  dCanvas.width = dw; dCanvas.height = dh;
+  const dCtx = dCanvas.getContext("2d")!;
+  const dImg = dCtx.createImageData(dw, dh);
+  const dData = dImg.data;
+
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const denom = H[6]! * x + H[7]! * y + 1;
+      const sx = (H[0]! * x + H[1]! * y + H[2]!) / denom;
+      const sy = (H[3]! * x + H[4]! * y + H[5]!) / denom;
+      const di = (y * dw + x) * 4;
+
+      if (sx >= 0 && sx < sw - 1 && sy >= 0 && sy < sh - 1) {
+        const x0 = Math.floor(sx), y0 = Math.floor(sy);
+        const fx = sx - x0, fy = sy - y0;
+        const i00 = (y0 * sw + x0) * 4;
+        const i10 = i00 + 4;
+        const i01 = i00 + sw * 4;
+        const i11 = i01 + 4;
+        for (let c = 0; c < 3; c++) {
+          const v0 = sData[i00 + c]! * (1 - fx) + sData[i10 + c]! * fx;
+          const v1 = sData[i01 + c]! * (1 - fx) + sData[i11 + c]! * fx;
+          dData[di + c] = Math.round(v0 * (1 - fy) + v1 * fy);
+        }
+        dData[di + 3] = 255;
+      } else {
+        dData[di] = dData[di + 1] = dData[di + 2] = dData[di + 3] = 255;
+      }
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  return dCanvas.toDataURL("image/png");
+}
+
 function App() {
-  const reproduce = useServerFn(reproduceMotif);
   const [source, setSource] = useState<string | null>(null);
-  const [drawing, setDrawing] = useState<string | null>(null);
+  const [rectified, setRectified] = useState<string | null>(null);
+  const [corners, setCorners] = useState<Pt[]>([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [threshold, setThreshold] = useState(128);
+  const [invert, setInvert] = useState(false);
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
@@ -75,25 +168,35 @@ function App() {
 
   async function onFile(f?: File) {
     if (!f) return;
-    setErr(null); setTrace(null); setDrawing(null);
-    setSource(await fileToJpeg(f));
+    setErr(null); setTrace(null); setRectified(null);
+    setCorners([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
+    const res = await fileToDataUrl(f);
+    setSource(res.url);
   }
 
-  async function runAI() {
+  function updateCorner(clientX: number, clientY: number) {
+    if (dragIdx === null || !boxRef.current) return;
+    const r = boxRef.current.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    const ny = Math.max(0, Math.min(1, (clientY - r.top) / r.height));
+    setCorners((prev) => prev.map((pt, i) => (i === dragIdx ? [nx, ny] : pt)));
+  }
+
+  async function applyRectify() {
     if (!source) return;
-    setBusy("Reproduction IA en cours…"); setErr(null);
+    setBusy("Redressement géométrique…"); setErr(null);
     try {
-      const r = await reproduce({ data: { data: source.split(",")[1]!, mimeType: "image/jpeg" } });
-      if ("error" in r && r.error) setErr(r.error);
-      else if ("image" in r && r.image) { setDrawing(r.image); setTrace(null); }
-    } catch { setErr("Échec de la reproduction IA."); }
+      const out = await warpPerspective(source, corners);
+      setRectified(out);
+      setTrace(null);
+    } catch { setErr("Échec du redressement."); }
     setBusy(null);
   }
 
   async function vectorize() {
-    const src = drawing ?? source;
+    const src = rectified ?? source;
     if (!src) return;
-    setBusy("Vectorisation haute précision…");
+    setBusy("Vectorisation haute précision…"); setErr(null);
     try {
       const img = await loadImage(src);
       const targetMax = 2200;
@@ -107,7 +210,6 @@ function App() {
       ctx.drawImage(img, 0, 0, c.width, c.height);
       ctx.filter = "none";
 
-      // Symétrie horizontale (Gauche -> Droite)
       if (symH) {
         const halfW = Math.floor(c.width / 2);
         ctx.save();
@@ -117,7 +219,6 @@ function App() {
         ctx.restore();
       }
 
-      // Symétrie verticale (Haut -> Bas)
       if (symV) {
         const halfH = Math.floor(c.height / 2);
         ctx.save();
@@ -130,7 +231,9 @@ function App() {
       const id = ctx.getImageData(0, 0, c.width, c.height);
       for (let i = 0; i < id.data.length; i += 4) {
         const l = 0.299 * id.data[i]! + 0.587 * id.data[i + 1]! + 0.114 * id.data[i + 2]!;
-        const v = l < threshold ? 0 : 255;
+        let isDark = l < threshold;
+        if (invert) isDark = !isDark;
+        const v = isDark ? 0 : 255;
         id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255;
       }
       const ImageTracer = (await import("imagetracerjs")).default;
@@ -172,30 +275,71 @@ function App() {
         </div>
       </header>
 
-      <div className="grid flex-1 lg:grid-cols-[360px_1fr]">
+      <div className="grid flex-1 lg:grid-cols-[380px_1fr]">
         <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
           <section className="panel">
-            <div className="step"><span className="step-n">1</span>Import & reproduction IA</div>
+            <div className="step"><span className="step-n">1</span>Import & redressement 4 coins</div>
             <label className="btn-ghost w-full cursor-pointer">
               {source ? "Changer de photo / croquis" : "Importer une photo ou un croquis"}
               <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
             </label>
+
             {source && (
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <figure><img src={source} alt="Original" className="aspect-square w-full rounded border border-border object-contain" /><figcaption className="label mt-1">Original</figcaption></figure>
-                <figure>
-                  {drawing ? <img src={drawing} alt="Dessin IA" className="aspect-square w-full rounded border border-border bg-foreground object-contain" />
-                    : <div className="grid aspect-square place-items-center rounded border border-dashed border-border text-center text-xs text-muted-foreground">Dessin IA</div>}
-                  <figcaption className="label mt-1">Dessin N&B</figcaption>
-                </figure>
-              </div>
+              <>
+                <p className="mt-2 text-[11px] text-muted-foreground">Déplacez les 4 points orange sur les 4 coins du panneau pour corriger la perspective :</p>
+                <div
+                  ref={boxRef}
+                  onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
+                  onPointerUp={() => setDragIdx(null)}
+                  onPointerLeave={() => setDragIdx(null)}
+                  className="relative mt-2 select-none overflow-hidden rounded border border-border bg-black touch-none"
+                >
+                  <img src={source} alt="Original" className="block w-full pointer-events-none" />
+                  <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                    <polygon
+                      points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+                      fill="rgba(249,115,22,0.12)"
+                      stroke="#f97316"
+                      strokeWidth="0.6"
+                    />
+                  </svg>
+                  {corners.map(([nx, ny], idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
+                      style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-primary-foreground shadow"
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button className="btn-primary w-full text-xs" disabled={!!busy} onClick={applyRectify}>Redresser 4 coins</button>
+                  <button className="btn-ghost w-full text-xs" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>Réinitialiser</button>
+                </div>
+
+                {rectified && (
+                  <div className="mt-2">
+                    <span className="label">Aperçu redressé :</span>
+                    <img src={rectified} alt="Redressé" className="mt-1 max-h-40 w-full rounded border border-border object-contain bg-white" />
+                  </div>
+                )}
+              </>
             )}
-            <button className="btn-primary mt-3 w-full" disabled={!source || !!busy} onClick={runAI}>Redresser & nettoyer (IA Gemini)</button>
+
             <div className="mt-3">
               <span className="label">Seuil noir / blanc : {threshold}</span>
               <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
             </div>
+
             <div className="mt-3 flex flex-col gap-1.5 rounded bg-secondary/60 p-2 text-xs">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
+                <span>Inverser noir / blanc (ajours)</span>
+              </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
                 <span>Symétrie parfaite Gauche / Droite</span>
@@ -205,7 +349,8 @@ function App() {
                 <span>Symétrie parfaite Haut / Bas</span>
               </label>
             </div>
-            <button className="btn-ghost mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser {drawing ? "le dessin IA" : "l'image"}</button>
+
+            <button className="btn-primary mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser le motif</button>
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
@@ -287,7 +432,7 @@ function Preview({ layout, w, h, margin }: { layout: ReturnType<typeof computeLa
       <g className="fill-dim stroke-dim font-mono" fontSize={fs} strokeWidth={sw}>
         <line x1={0} y1={H + pad * 0.45} x2={w} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
         <line x1={0} y1={H} x2={0} y2={H + pad * 0.55} strokeDasharray="4 4" />
-        <line x1={w} y1={H - layout.rise * 0 + 0} x2={w} y2={H + pad * 0.55} strokeDasharray="4 4" />
+        <line x1={w} y1={H} x2={w} y2={H + pad * 0.55} strokeDasharray="4 4" />
         <text x={w / 2} y={H + pad * 0.38} textAnchor="middle" stroke="none">{w} mm</text>
         <line x1={-pad * 0.45} y1={layout.rise} x2={-pad * 0.45} y2={layout.rise + h} markerStart="url(#ar)" markerEnd="url(#ar)" />
         <text x={-pad * 0.55} y={layout.rise + h / 2} textAnchor="middle" stroke="none" transform={`rotate(-90 ${-pad * 0.55} ${layout.rise + h / 2})`}>{h} mm</text>
@@ -296,4 +441,3 @@ function Preview({ layout, w, h, margin }: { layout: ReturnType<typeof computeLa
     </svg>
   );
 }
-
