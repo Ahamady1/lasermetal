@@ -2,7 +2,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import {
   LIBRARY_MOTIFS,
-  type LibraryMotifId,
   PRESETS,
   THICKNESSES,
   computeLayout,
@@ -13,6 +12,7 @@ import {
   toDXF,
   toSVG,
   tracedataToPolys,
+  type LibraryMotifId,
   type Poly,
   type Pt,
 } from "@/lib/cad";
@@ -144,17 +144,14 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 }
 
 function App() {
-  // Mode d'entrée : Image / Texte Pochoir / Bibliothèque
   const [sourceTab, setSourceTab] = useState<"image" | "text" | "library">("image");
 
-  // Import & Redressement 4 coins
   const [source, setSource] = useState<string | null>(null);
   const [rectified, setRectified] = useState<string | null>(null);
   const [corners, setCorners] = useState<Pt[]>([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
 
-  // Paramètres vectorisation
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [threshold, setThreshold] = useState(128);
@@ -163,14 +160,11 @@ function App() {
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
 
-  // Texte pochoir
   const [stencilText, setStencilText] = useState("AHT DESIGN");
   const [stencilBridge, setStencilBridge] = useState(true);
 
-  // Résultat vectorisé
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
-  // Dimensions & Tôlerie
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
@@ -180,11 +174,9 @@ function App() {
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
 
-  // Estimation coûts atelier (FCFA)
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
 
-  // Zoom aperçu 2D
   const [previewZoom, setPreviewZoom] = useState(1);
   const [highlightFragile, setHighlightFragile] = useState(true);
 
@@ -298,9 +290,9 @@ function App() {
   }
 
   function applyLibraryMotif(type: LibraryMotifId) {
-  setErr(null);
-  setTrace(generateLibraryMotif(type));
-}
+    setErr(null);
+    setTrace(generateLibraryMotif(type));
+  }
 
   function pickPreset(id: string) {
     setPreset(id);
@@ -329,7 +321,6 @@ function App() {
 
       <div className="grid flex-1 lg:grid-cols-[400px_1fr]">
         <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
-          {/* ÉTAPE 1 : SOURCE DU MOTIF (IMAGE / TEXTE POCHOIR / BIBLIOTHÈQUE) */}
           <section className="panel">
             <div className="step"><span className="step-n">1</span>Source & Préparation du Motif</div>
 
@@ -437,31 +428,30 @@ function App() {
             )}
 
             {sourceTab === "library" && (
-  <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1 text-xs">
-    <p className="text-muted-foreground">10 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
-    {["Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
-      <div key={cat} className="space-y-1.5">
-        <div className="font-semibold text-primary">{cat}</div>
-        {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => (
-          <button
-            key={m.id}
-            onClick={() => applyLibraryMotif(m.id)}
-            className="w-full rounded border border-border bg-secondary/60 px-3 py-2 text-left transition hover:border-primary hover:bg-secondary"
-          >
-            <div className="font-semibold text-foreground">{m.label}</div>
-            <div className="text-[11px] text-muted-foreground">{m.desc}</div>
-          </button>
-        ))}
-      </div>
-    ))}
-  </div>
-)}
+              <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1 text-xs">
+                <p className="text-muted-foreground">10 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
+                {["Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
+                  <div key={cat} className="space-y-1.5">
+                    <div className="font-semibold text-primary">{cat}</div>
+                    {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => applyLibraryMotif(m.id)}
+                        className="w-full rounded border border-border bg-secondary/60 px-3 py-2 text-left transition hover:border-primary hover:bg-secondary"
+                      >
+                        <div className="font-semibold text-foreground">{m.label}</div>
+                        <div className="text-[11px] text-muted-foreground">{m.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
 
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
 
-          {/* ÉTAPE 2 : DIMENSIONS (MM) */}
           <section className="panel">
             <div className="step"><span className="step-n">2</span>Dimensions Ouvrage (mm)</div>
             <span className="label">Préréglage tôlerie</span>
@@ -479,7 +469,6 @@ function App() {
             )}
           </section>
 
-          {/* ÉTAPE 3 : PARAMÈTRES DE TÔLERIE, CONTRÔLE QUALITÉ & COÛTS */}
           <section className="panel">
             <div className="step"><span className="step-n">3</span>Tôlerie, Contrôle & Chiffrage</div>
             <span className="label">Cadre plein / marge de soudure (mm)</span>
@@ -496,7 +485,6 @@ function App() {
               {THICKNESSES.map((t) => <button key={t} className={`seg ${thick === t ? "seg-on" : ""}`} onClick={() => setThick(t)}>{t} mm</button>)}
             </div>
 
-            {/* Alerte Contrôle Qualité CNC (Zones fragiles / Pièces flottantes) */}
             {trace && (
               <div className={`mt-3 rounded border p-2.5 text-xs ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
                 {layout.floatingIndices.length > 0 ? (
@@ -521,7 +509,6 @@ function App() {
               <Stat k="Surface ajourée" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
             </dl>
 
-            {/* Module Chiffrage / Devis Atelier */}
             <div className="mt-3 rounded bg-secondary/70 p-2.5 text-xs space-y-2">
               <div className="font-semibold text-foreground">Estimation Atelier (FCFA)</div>
               <div className="grid grid-cols-2 gap-2">
@@ -542,7 +529,6 @@ function App() {
           </section>
         </aside>
 
-        {/* ZONE D'APERÇU 2D ÉCHELLE 1:1 */}
         <main className="blueprint relative flex flex-col min-h-[60vh] p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-4 font-mono text-xs text-muted-foreground">
             <div className="flex flex-wrap gap-4">
