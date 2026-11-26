@@ -51,6 +51,8 @@ function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [threshold, setThreshold] = useState(128);
+  const [symH, setSymH] = useState(true);
+  const [symV, setSymV] = useState(false);
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
   const [preset, setPreset] = useState("p1");
@@ -94,7 +96,6 @@ function App() {
     setBusy("Vectorisation haute précision…");
     try {
       const img = await loadImage(src);
-      // Suréchantillonnage à 2200 px + léger flou pour gommer les pixels en escalier
       const targetMax = 2200;
       const k = targetMax / Math.max(img.width, img.height);
       const c = document.createElement("canvas");
@@ -102,9 +103,29 @@ function App() {
       const ctx = c.getContext("2d")!;
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, c.width, c.height);
-      ctx.filter = "blur(3px)";
+      ctx.filter = "blur(2.5px)";
       ctx.drawImage(img, 0, 0, c.width, c.height);
       ctx.filter = "none";
+
+      // Symétrie horizontale (Gauche -> Droite)
+      if (symH) {
+        const halfW = Math.floor(c.width / 2);
+        ctx.save();
+        ctx.translate(c.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(c, 0, 0, halfW, c.height, 0, 0, halfW, c.height);
+        ctx.restore();
+      }
+
+      // Symétrie verticale (Haut -> Bas)
+      if (symV) {
+        const halfH = Math.floor(c.height / 2);
+        ctx.save();
+        ctx.translate(0, c.height);
+        ctx.scale(1, -1);
+        ctx.drawImage(c, 0, 0, c.width, halfH, 0, 0, c.width, halfH);
+        ctx.restore();
+      }
 
       const id = ctx.getImageData(0, 0, c.width, c.height);
       for (let i = 0; i < id.data.length; i += 4) {
@@ -117,8 +138,8 @@ function App() {
         numberofcolors: 2,
         colorsampling: 0,
         pal: [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }],
-        ltres: 0.8,
-        qtres: 0.8,
+        ltres: 0.7,
+        qtres: 0.7,
         pathomit: 16,
         rightangleenhance: false,
         blurradius: 0,
@@ -174,7 +195,17 @@ function App() {
               <span className="label">Seuil noir / blanc : {threshold}</span>
               <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
             </div>
-            <button className="btn-ghost mt-2 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser {drawing ? "le dessin IA" : "l'image"}</button>
+            <div className="mt-3 flex flex-col gap-1.5 rounded bg-secondary/60 p-2 text-xs">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
+                <span>Symétrie parfaite Gauche / Droite</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
+                <span>Symétrie parfaite Haut / Bas</span>
+              </label>
+            </div>
+            <button className="btn-ghost mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser {drawing ? "le dessin IA" : "l'image"}</button>
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
@@ -265,3 +296,4 @@ function Preview({ layout, w, h, margin }: { layout: ReturnType<typeof computeLa
     </svg>
   );
 }
+
