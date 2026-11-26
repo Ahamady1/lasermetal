@@ -1,12 +1,17 @@
 import { createServerFn } from "@tanstack/react-start";
 
-const PROMPT = `You are a precision CAD/CAM technical draftsman preparing vector-ready artwork for CNC laser and plasma cutting of decorative sheet metal.
-Reconstruct the decorative pattern from this reference image into an exact, distortion-free 2D orthographic CAD blueprint:
-- GEOMETRIC CORRECTION: Fix all perspective distortion, lens warping, skew, and hand-drawn irregularities. Reconstruct circles and rings as mathematically true circles, straight lines as strictly horizontal/vertical/parallel, and repetitive motifs with uniform spacing and consistent bridge thickness.
-- EXACT SYMMETRY: Enforce strict bilateral and radial symmetry wherever the pattern is intended to be symmetrical.
-- CLEANLINESS: Completely remove shadows, perspective depth, metal reflections, background scenery, rust, noise, and surface textures.
-- STRICT MONOCHROME: Output ONLY solid pure black (#000000) shapes on a solid pure white (#FFFFFF) background. Zero grey tones, zero anti-aliasing blur, zero gradients, zero borders or text.
-- FULL BLEED: Crop tightly to the pattern boundaries so the design fills the entire canvas cleanly edge-to-edge.`;
+const SVG_PROMPT = `You are an expert CAD/CAM vector draftsman for CNC laser and plasma cutting of decorative steel panels.
+Analyze the decorative pattern in this image and reconstruct it as a clean, distortion-free, mathematically symmetric 2D SVG vector graphic.
+
+STRICT RULES:
+1. GEOMETRIC RECONSTRUCTION: Fix all perspective skew, camera angle distortion, lens warping, and hand-drawn flaws. Use true geometric primitives (<circle>, <ellipse>, <rect>, <polygon>, and smooth symmetric <path> cubic Bézier curves).
+2. SYMMETRY: Enforce exact bilateral and radial symmetry wherever the pattern is symmetrical.
+3. COLORS & CONTRAST:
+   - Use a solid pure white background (<rect width="100%" height="100%" fill="#ffffff"/>).
+   - Draw all cut-out openings as solid pure black shapes (fill="#000000" stroke="none").
+   - Ensure the outer frame and connecting metal bridges remain white so the sheet stays structurally intact when cut.
+4. VIEWBOX: Set a crisp viewBox matching the exact aspect ratio of the pattern (e.g., viewBox="0 0 1000 2000" for a 1:2 vertical panel, or viewBox="0 0 1000 1000" for a square panel) and fill the frame cleanly.
+5. OUTPUT FORMAT: Output ONLY valid raw <svg>...</svg> XML code. Do NOT include markdown backticks (\`\`\`svg), comments, or explanations.`;
 
 export const reproduceMotif = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => {
@@ -24,7 +29,7 @@ export const reproduceMotif = createServerFn({ method: "POST" })
     }
 
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -33,13 +38,13 @@ export const reproduceMotif = createServerFn({ method: "POST" })
             {
               role: "user",
               parts: [
-                { text: PROMPT },
+                { text: SVG_PROMPT },
                 { inlineData: { mimeType: data.mimeType, data: data.data } },
               ],
             },
           ],
           generationConfig: {
-            responseModalities: ["IMAGE"],
+            temperature: 0.1,
           },
         }),
       });
@@ -50,14 +55,18 @@ export const reproduceMotif = createServerFn({ method: "POST" })
         return { error: msg };
       }
 
-      const parts = json?.candidates?.[0]?.content?.parts || [];
-      const imgPart = parts.find((p: any) => p.inlineData?.data);
-      if (!imgPart) {
-        return { error: "L'IA n'a pas renvoyé d'image. Essayez une autre photo." };
+      const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const svgMatch = rawText.match(/<svg[\s\S]*<\/svg>/i);
+      if (!svgMatch) {
+        return { error: "L'IA n'a pas pu reconstruire le tracé vectoriel. Réessayez." };
       }
 
-      const outMime = imgPart.inlineData.mimeType || "image/png";
-      return { image: `data:${outMime};base64,${imgPart.inlineData.data}` };
+      const cleanSvg = svgMatch[0].includes("xmlns=")
+        ? svgMatch[0]
+        : svgMatch[0].replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+
+      const base64Svg = Buffer.from(cleanSvg, "utf-8").toString("base64");
+      return { image: `data:image/svg+xml;base64,${base64Svg}` };
     } catch {
       return { error: "Échec de connexion à Google AI Studio. Réessayez." };
     }
