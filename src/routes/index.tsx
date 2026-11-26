@@ -1,14 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import {
-  PRESETS, THICKNESSES, computeLayout, polyToPath, sheetStats, toDXF, toSVG, tracedataToPolys, type Poly, type Pt,
+  PRESETS,
+  THICKNESSES,
+  computeLayout,
+  generateLibraryMotif,
+  generateStencilTextPolys,
+  polyToPath,
+  sheetStats,
+  toDXF,
+  toSVG,
+  tracedataToPolys,
+  type Poly,
+  type Pt,
 } from "@/lib/cad";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "LaserMetal Pro — CAO découpe laser & plasma" },
-      { name: "description", content: "Redressez la perspective, dimensionnez votre tôle en mm et exportez en DXF/SVG à l'échelle 1:1." },
+      { name: "description", content: "Redressez la perspective, vérifiez la rigidité, dimensionnez en mm et exportez en DXF 1:1." },
     ],
   }),
   component: App,
@@ -131,20 +142,33 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 }
 
 function App() {
+  // Mode d'entrée : Image / Texte Pochoir / Bibliothèque
+  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library">("image");
+
+  // Import & Redressement 4 coins
   const [source, setSource] = useState<string | null>(null);
   const [rectified, setRectified] = useState<string | null>(null);
   const [corners, setCorners] = useState<Pt[]>([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
 
+  // Paramètres vectorisation
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [threshold, setThreshold] = useState(128);
+  const [smoothLevel, setSmoothLevel] = useState(2.5);
   const [invert, setInvert] = useState(false);
   const [symH, setSymH] = useState(true);
   const [symV, setSymV] = useState(false);
+
+  // Texte pochoir
+  const [stencilText, setStencilText] = useState("AHT DESIGN");
+  const [stencilBridge, setStencilBridge] = useState(true);
+
+  // Résultat vectorisé
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
+  // Dimensions & Tôlerie
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
@@ -154,6 +178,14 @@ function App() {
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
 
+  // Estimation coûts atelier (FCFA)
+  const [steelPricePerKg, setSteelPricePerKg] = useState(850);
+  const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
+
+  // Zoom aperçu 2D
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [highlightFragile, setHighlightFragile] = useState(true);
+
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair ? angle : 0;
 
@@ -161,7 +193,11 @@ function App() {
     () => computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, { w, h, margin, mode, tileW, angleDeg: effAngle }),
     [trace, w, h, margin, mode, tileW, effAngle],
   );
-  const stats = sheetStats(w, h, thick);
+  const stats = sheetStats(w, h, thick, layout.cutoutAreaM2);
+
+  const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
+  const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
+  const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
 
   async function onFile(f?: File) {
     if (!f) return;
@@ -203,7 +239,7 @@ function App() {
       const ctx = c.getContext("2d")!;
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, c.width, c.height);
-      ctx.filter = "blur(2.5px)";
+      if (smoothLevel > 0) ctx.filter = `blur(${smoothLevel}px)`;
       ctx.drawImage(img, 0, 0, c.width, c.height);
       ctx.filter = "none";
 
@@ -249,6 +285,21 @@ function App() {
     setBusy(null);
   }
 
+  function applyStencilText() {
+    setErr(null);
+    const res = generateStencilTextPolys(stencilText, stencilBridge);
+    if (res.polys.length === 0) {
+      setErr("Impossible de générer le texte.");
+      return;
+    }
+    setTrace(res);
+  }
+
+  function applyLibraryMotif(type: "moucharabieh" | "rosette" | "arche") {
+    setErr(null);
+    setTrace(generateLibraryMotif(type));
+  }
+
   function pickPreset(id: string) {
     setPreset(id);
     const p = PRESETS.find((x) => x.id === id);
@@ -260,108 +311,153 @@ function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
-      <header className="flex items-center justify-between border-b border-border px-5 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
         <div className="flex items-center gap-3">
           <div className="h-3 w-3 rotate-45 bg-primary" />
           <h1 className="text-lg font-extrabold tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
-          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">CAO · découpe laser & plasma</span>
+          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">CAO / FAO · Découpe Laser & Plasma CNC</span>
         </div>
         <div className="flex gap-2">
           <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>Export SVG</button>
-          <button className="btn-primary" disabled={!trace} onClick={() => download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH), "application/dxf")}>Export DXF 1:1</button>
+          <button className="btn-primary" disabled={!trace} onClick={() => download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH, layout.floatingIndices), "application/dxf")}>
+            Export DXF 1:1 (mm)
+          </button>
         </div>
       </header>
 
-      <div className="grid flex-1 lg:grid-cols-[380px_1fr]">
+      <div className="grid flex-1 lg:grid-cols-[400px_1fr]">
         <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
+          {/* ÉTAPE 1 : SOURCE DU MOTIF (IMAGE / TEXTE POCHOIR / BIBLIOTHÈQUE) */}
           <section className="panel">
-            <div className="step"><span className="step-n">1</span>Import & redressement 4 coins</div>
-            <label className="btn-ghost w-full cursor-pointer">
-              {source ? "Changer de photo / croquis" : "Importer une photo ou un croquis"}
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-            </label>
+            <div className="step"><span className="step-n">1</span>Source & Préparation du Motif</div>
 
-            {source && (
+            <div className="mb-3 flex gap-1 rounded-md bg-secondary p-1">
+              <button className={`seg ${sourceTab === "image" ? "seg-on" : ""}`} onClick={() => setSourceTab("image")}>Photo / Croquis</button>
+              <button className={`seg ${sourceTab === "text" ? "seg-on" : ""}`} onClick={() => setSourceTab("text")}>Texte Pochoir</button>
+              <button className={`seg ${sourceTab === "library" ? "seg-on" : ""}`} onClick={() => setSourceTab("library")}>Modèles CNC</button>
+            </div>
+
+            {sourceTab === "image" && (
               <>
-                <p className="mt-2 text-[11px] text-muted-foreground">Déplacez les 4 points orange sur les 4 coins du panneau pour corriger la perspective :</p>
-                <div
-                  ref={boxRef}
-                  onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
-                  onPointerUp={() => setDragIdx(null)}
-                  onPointerLeave={() => setDragIdx(null)}
-                  className="relative mt-2 select-none overflow-hidden rounded border border-border bg-black touch-none"
-                >
-                  <img src={source} alt="Original" className="block w-full pointer-events-none" />
-                  <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-                    <polygon
-                      points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-                      fill="rgba(249,115,22,0.12)"
-                      stroke="#f97316"
-                      strokeWidth="0.6"
-                    />
-                  </svg>
-                  {corners.map(([nx, ny], idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
-                      style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-primary-foreground shadow"
+                <label className="btn-ghost w-full cursor-pointer">
+                  {source ? "Changer de photo / croquis" : "Importer une photo ou un croquis"}
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+                </label>
+
+                {source && (
+                  <>
+                    <p className="mt-2 text-[11px] text-muted-foreground">Placez les 4 points orange sur les 4 coins du motif pour corriger la perspective :</p>
+                    <div
+                      ref={boxRef}
+                      onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
+                      onPointerUp={() => setDragIdx(null)}
+                      onPointerLeave={() => setDragIdx(null)}
+                      className="relative mt-2 select-none overflow-hidden rounded border border-border bg-black touch-none"
                     >
-                      {idx + 1}
-                    </button>
-                  ))}
-                </div>
+                      <img src={source} alt="Original" className="block w-full pointer-events-none" />
+                      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                        <polygon
+                          points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+                          fill="rgba(249,115,22,0.12)"
+                          stroke="#f97316"
+                          strokeWidth="0.6"
+                        />
+                      </svg>
+                      {corners.map(([nx, ny], idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
+                          style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
+                          className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-primary-foreground shadow"
+                        >
+                          {idx + 1}
+                        </button>
+                      ))}
+                    </div>
 
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button className="btn-primary w-full text-xs" disabled={!!busy} onClick={applyRectify}>Redresser 4 coins</button>
-                  <button className="btn-ghost w-full text-xs" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>Réinitialiser</button>
-                </div>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button className="btn-primary w-full text-xs" disabled={!!busy} onClick={applyRectify}>Redresser 4 coins</button>
+                      <button className="btn-ghost w-full text-xs" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>Réinitialiser</button>
+                    </div>
 
-                {rectified && (
-                  <div className="mt-2">
-                    <span className="label">Aperçu redressé :</span>
-                    <img src={rectified} alt="Redressé" className="mt-1 max-h-40 w-full rounded border border-border object-contain bg-white" />
-                  </div>
+                    {rectified && (
+                      <div className="mt-2">
+                        <span className="label">Aperçu redressé :</span>
+                        <img src={rectified} alt="Redressé" className="mt-1 max-h-36 w-full rounded border border-border object-contain bg-white" />
+                      </div>
+                    )}
+                  </>
                 )}
+
+                <div className="mt-3 space-y-2">
+                  <div>
+                    <span className="label">Seuil noir / blanc : {threshold}</span>
+                    <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
+                  </div>
+                  <div>
+                    <span className="label">Lissage des courbes : {smoothLevel} px</span>
+                    <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-primary" />
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-col gap-1.5 rounded bg-secondary/60 p-2 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
+                    <span>Inverser noir / blanc (ajours)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
+                    <span>Symétrie parfaite Gauche / Droite</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
+                    <span>Symétrie parfaite Haut / Bas</span>
+                  </label>
+                </div>
+
+                <button className="btn-primary mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser le motif</button>
               </>
             )}
 
-            <div className="mt-3">
-              <span className="label">Seuil noir / blanc : {threshold}</span>
-              <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
-            </div>
+            {sourceTab === "text" && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <span className="label">Texte / Enseigne à découper</span>
+                  <input className="field" value={stencilText} onChange={(e) => setStencilText(e.target.value)} placeholder="Ex: AHT DESIGN" />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 rounded bg-secondary/60 p-2">
+                  <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-primary" />
+                  <span>Ajouter des ponts pochoir (retient l'intérieur des lettres O, A, D, B...)</span>
+                </label>
+                <button className="btn-primary w-full" onClick={applyStencilText}>Générer le tracé texte</button>
+              </div>
+            )}
 
-            <div className="mt-3 flex flex-col gap-1.5 rounded bg-secondary/60 p-2 text-xs">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
-                <span>Inverser noir / blanc (ajours)</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
-                <span>Symétrie parfaite Gauche / Droite</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
-                <span>Symétrie parfaite Haut / Bas</span>
-              </label>
-            </div>
+            {sourceTab === "library" && (
+              <div className="space-y-2 text-xs">
+                <p className="text-muted-foreground">Motifs vectoriels calibrés pour découpe laser/plasma :</p>
+                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("rosette")}>✦ Rosace géométrique concentrique</button>
+                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("moucharabieh")}>❖ Panneau Moucharabieh étoiles</button>
+                <button className="btn-ghost w-full justify-start" onClick={() => applyLibraryMotif("arche")}>⌂ Portail Arche & Losanges</button>
+              </div>
+            )}
 
-            <button className="btn-primary mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser le motif</button>
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
 
+          {/* ÉTAPE 2 : DIMENSIONS (MM) */}
           <section className="panel">
-            <div className="step"><span className="step-n">2</span>Dimensions (mm)</div>
-            <span className="label">Préréglage ouvrage</span>
+            <div className="step"><span className="step-n">2</span>Dimensions Ouvrage (mm)</div>
+            <span className="label">Préréglage tôlerie</span>
             <select className="field" value={preset} onChange={(e) => pickPreset(e.target.value)}>
               {groups.map((g) => <optgroup key={g} label={g}>{PRESETS.filter((p) => p.group === g).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>)}
               <option value="custom">Sur mesure</option>
             </select>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <div><span className="label">Largeur</span><input className="field" type="number" min={50} value={w} onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
-              <div><span className="label">Hauteur</span><input className="field" type="number" min={50} value={h} onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
+              <div><span className="label">Largeur (mm)</span><input className="field" type="number" min={50} value={w} onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
+              <div><span className="label">Hauteur (mm)</span><input className="field" type="number" min={50} value={h} onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
             </div>
             {isStair && (
               <div className="mt-3"><span className="label">Inclinaison escalier : {angle}°</span>
@@ -369,8 +465,9 @@ function App() {
             )}
           </section>
 
+          {/* ÉTAPE 3 : PARAMÈTRES DE TÔLERIE, CONTRÔLE QUALITÉ & COÛTS */}
           <section className="panel">
-            <div className="step"><span className="step-n">3</span>Paramètres de tôlerie</div>
+            <div className="step"><span className="step-n">3</span>Tôlerie, Contrôle & Chiffrage</div>
             <span className="label">Cadre plein / marge de soudure (mm)</span>
             <input className="field" type="number" min={0} value={margin} onChange={(e) => setMargin(Math.max(0, +e.target.value))} />
             <span className="label mt-3">Ajustement du motif</span>
@@ -379,28 +476,76 @@ function App() {
               <button className={`seg ${mode === "tile" ? "seg-on" : ""}`} onClick={() => setMode("tile")}>Mosaïque</button>
             </div>
             {mode === "tile" && <div className="mt-2"><span className="label">Largeur d'un motif (mm)</span><input className="field" type="number" min={10} value={tileW} onChange={(e) => setTileW(Math.max(10, +e.target.value))} /></div>}
+
             <span className="label mt-3">Épaisseur acier</span>
             <div className="flex gap-1 rounded-md bg-secondary p-1">
               {THICKNESSES.map((t) => <button key={t} className={`seg ${thick === t ? "seg-on" : ""}`} onClick={() => setThick(t)}>{t} mm</button>)}
             </div>
-            <dl className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">
-              <Stat k="Dimensions" v={`${w} × ${h} mm`} />
-              <Stat k="Épaisseur" v={`${thick} mm`} />
-              <Stat k="Surface" v={`${stats.area.toFixed(3)} m²`} />
-              <Stat k="Poids brut" v={`${stats.weight.toFixed(1)} kg`} hi />
+
+            {/* Alerte Contrôle Qualité CNC (Zones fragiles / Pièces flottantes) */}
+            {trace && (
+              <div className={`mt-3 rounded border p-2.5 text-xs ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
+                {layout.floatingIndices.length > 0 ? (
+                  <div className="space-y-1">
+                    <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s) détectée(s)</div>
+                    <p className="text-[11px] opacity-90">Ces morceaux internes ne sont pas reliés à la tôle et tomberont à la découpe (exportés sur le calque ZONES_FRAGILES_ILOTS).</p>
+                    <label className="flex cursor-pointer items-center gap-1.5 pt-1">
+                      <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} />
+                      <span>Surligner en rouge sur le plan</span>
+                    </label>
+                  </div>
+                ) : (
+                  <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante détectée.</div>
+                )}
+              </div>
+            )}
+
+            <dl className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs">
+              <Stat k="Poids tôle brute" v={`${stats.grossWeight.toFixed(1)} kg`} />
+              <Stat k="Poids net découpé" v={`${stats.netWeight.toFixed(1)} kg`} hi />
+              <Stat k="Longueur de coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
+              <Stat k="Surface ajourée" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
             </dl>
-            <p className="mt-2 text-[11px] text-muted-foreground">Acier 7,85 kg/dm³, tôle pleine avant découpe.</p>
+
+            {/* Module Chiffrage / Devis Atelier */}
+            <div className="mt-3 rounded bg-secondary/70 p-2.5 text-xs space-y-2">
+              <div className="font-semibold text-foreground">Estimation Atelier (FCFA)</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="label">Acier (FCFA/kg)</span>
+                  <input type="number" className="field py-1" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                </div>
+                <div>
+                  <span className="label">Coupe (FCFA/m)</span>
+                  <input type="number" className="field py-1" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                </div>
+              </div>
+              <div className="flex items-center justify-between border-t border-border pt-1.5 font-mono">
+                <span className="text-muted-foreground">Total estimé :</span>
+                <span className="text-sm font-bold text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
+              </div>
+            </div>
           </section>
         </aside>
 
-        <main className="blueprint relative min-h-[60vh] p-4">
-          <div className="mb-2 flex flex-wrap gap-4 font-mono text-xs text-muted-foreground">
-            <span>Échelle 1:1 · mm</span>
-            <span>Contours : {layout.cuts.length}</span>
-            {trace && <span>Motif : {layout.motifW.toFixed(0)} × {layout.motifH.toFixed(0)} mm{mode === "tile" && ` · ${layout.cols}×${layout.rows}`}</span>}
+        {/* ZONE D'APERÇU 2D ÉCHELLE 1:1 */}
+        <main className="blueprint relative flex flex-col min-h-[60vh] p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-4 font-mono text-xs text-muted-foreground">
+            <div className="flex flex-wrap gap-4">
+              <span>Échelle 1:1 · mm</span>
+              <span>Contours : {layout.cuts.length}</span>
+              {trace && <span>Motif : {layout.motifW.toFixed(0)} × {layout.motifH.toFixed(0)} mm{mode === "tile" && ` · ${layout.cols}×${layout.rows}`}</span>}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
+              <span>{Math.round(previewZoom * 100)}%</span>
+              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setPreviewZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}>+</button>
+              {previewZoom !== 1 && <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setPreviewZoom(1)}>100%</button>}
+            </div>
           </div>
-          <Preview layout={layout} w={w} h={h} margin={margin} />
-          {!trace && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-sm text-muted-foreground">Importez un motif puis vectorisez-le pour le voir sur la tôle.</p>}
+
+          <Preview layout={layout} w={w} h={h} margin={margin} zoom={previewZoom} highlightFragile={highlightFragile} />
+          {!trace && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-sm text-muted-foreground">Importez un motif, générez un texte pochoir ou choisissez un modèle CNC pour le voir sur la tôle.</p>}
         </main>
       </div>
     </div>
@@ -411,12 +556,32 @@ function Stat({ k, v, hi }: { k: string; v: string; hi?: boolean }) {
   return <div className="rounded bg-secondary p-2"><dt className="text-[10px] uppercase text-muted-foreground">{k}</dt><dd className={hi ? "font-semibold text-primary" : ""}>{v}</dd></div>;
 }
 
-function Preview({ layout, w, h, margin }: { layout: ReturnType<typeof computeLayout>; w: number; h: number; margin: number }) {
+function Preview({
+  layout,
+  w,
+  h,
+  margin,
+  zoom,
+  highlightFragile,
+}: {
+  layout: ReturnType<typeof computeLayout>;
+  w: number;
+  h: number;
+  margin: number;
+  zoom: number;
+  highlightFragile: boolean;
+}) {
   const s = Math.max(w, layout.totalH);
   const pad = s * 0.12, fs = s * 0.022, sw = s * 0.0015;
   const H = layout.totalH;
+  const vw = (w + pad * 2) / zoom;
+  const vh = (H + pad * 2) / zoom;
+  const vx = -pad + (w + pad * 2 - vw) / 2;
+  const vy = -pad + (H + pad * 2 - vh) / 2;
+  const fragileSet = new Set(layout.floatingIndices);
+
   return (
-    <svg viewBox={`${-pad} ${-pad} ${w + pad * 2} ${H + pad * 2}`} className="mx-auto h-[calc(100vh-130px)] min-h-[400px] w-full">
+    <svg viewBox={`${vx} ${vy} ${vw} ${vh}`} className="mx-auto h-[calc(100vh-130px)] min-h-[420px] w-full">
       <defs>
         <marker id="ar" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M0 0L10 5L0 10z" className="fill-dim" />
@@ -424,7 +589,19 @@ function Preview({ layout, w, h, margin }: { layout: ReturnType<typeof computeLa
       </defs>
       <path d={polyToPath(layout.outer) + layout.cuts.map(polyToPath).join("")} fillRule="evenodd" className="fill-sheet" />
       <path d={polyToPath(layout.outer)} fill="none" className="stroke-foreground" strokeWidth={sw * 1.5} />
-      <path d={layout.cuts.map(polyToPath).join("")} fill="none" className="stroke-primary" strokeWidth={sw} />
+      {layout.cuts.map((c, idx) => {
+        const isFragile = highlightFragile && fragileSet.has(idx);
+        return (
+          <path
+            key={idx}
+            d={polyToPath(c)}
+            fill={isFragile ? "rgba(239,68,68,0.25)" : "none"}
+            stroke={isFragile ? "#ef4444" : undefined}
+            className={isFragile ? undefined : "stroke-primary"}
+            strokeWidth={isFragile ? sw * 1.8 : sw}
+          />
+        );
+      })}
       {margin > 0 && <path d={polyToPath(layout.inner)} fill="none" className="stroke-dim" strokeWidth={sw} strokeDasharray={`${s * 0.01} ${s * 0.006}`} />}
       <g className="fill-dim stroke-dim font-mono" fontSize={fs} strokeWidth={sw}>
         <line x1={0} y1={H + pad * 0.45} x2={w} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
