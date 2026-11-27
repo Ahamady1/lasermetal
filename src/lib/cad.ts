@@ -1076,4 +1076,230 @@ export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): str
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
 </g>
 </svg>`;
+  export type CustomAutoDesignId =
+  | "auto_royal_medaillons"
+  | "auto_arche_treillis"
+  | "auto_moucharabieh"
+  | "auto_savane_baobabs"
+  | "auto_parametrique_3d"
+  | "auto_art_deco";
+
+export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
+  { id: "auto_royal_medaillons", label: "Médaillons Royaux & Dentelle", desc: "3 rosaces verticales sur porte, 1 centrale sur carré, 3 horizontales sur imposte" },
+  { id: "auto_arche_treillis", label: "Arche Architecturale & Losanges", desc: "Coupole rayonnante en haut et grille de losanges adaptée à la largeur" },
+  { id: "auto_moucharabieh", label: "Moucharabieh Étoiles 8 Branches", desc: "Nombre de colonnes et lignes calculé selon W × H sans écrasement" },
+  { id: "auto_savane_baobabs", label: "Fresque Savane, Baobabs & Soleil", desc: "Paysage complet ajusté à la largeur et hauteur de l'ouvrage" },
+  { id: "auto_parametrique_3d", label: "Grille Paramétrique 3D", desc: "Alvéoles hexagonales modulées proportionnellement à la tôle" },
+  { id: "auto_art_deco", label: "Éventails Art Déco", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
+];
+
+/** Génère un motif dédié et sans déformation aux dimensions exactes (iw × ih) de l'ouvrage. */
+export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
+  const polys: Poly[] = [];
+  const w = Math.max(200, targetW);
+  const h = Math.max(200, targetH);
+  const cx = w / 2;
+  const cy = h / 2;
+  const minDim = Math.min(w, h);
+  const isHorizontal = w > h * 1.15;
+  const isSquare = !isHorizontal && h <= w * 1.25;
+
+  if (type === "auto_royal_medaillons") {
+    const centers: Pt[] = isHorizontal
+      ? [[w * 0.2, cy], [w * 0.5, cy], [w * 0.8, cy]]
+      : isSquare
+        ? [[cx, cy]]
+        : [[cx, h * 0.2], [cx, h * 0.5], [cx, h * 0.8]];
+
+    const maxR = isHorizontal
+      ? Math.min(w * 0.13, h * 0.38)
+      : isSquare
+        ? minDim * 0.34
+        : Math.min(w * 0.32, h * 0.13);
+
+    centers.forEach(([mx, my], mIdx) => {
+      const scale = !isHorizontal && !isSquare && mIdx === 1 ? 1.15 : 1;
+      const rings = [maxR * 0.32 * scale, maxR * 0.64 * scale, maxR * 0.96 * scale];
+      rings.forEach((r, rIdx) => {
+        const petals = (rIdx + 2) * 8;
+        const dr = maxR * 0.11 * scale;
+        for (let i = 0; i < petals; i++) {
+          const a0 = (i / petals) * Math.PI * 2 + 0.025;
+          const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.025;
+          const am = (a0 + a1) / 2;
+          polys.push([
+            [mx + Math.cos(a0) * (r - dr), my + Math.sin(a0) * (r - dr)],
+            [mx + Math.cos(am) * (r + dr), my + Math.sin(am) * (r + dr)],
+            [mx + Math.cos(a1) * (r - dr), my + Math.sin(a1) * (r - dr)],
+          ]);
+        }
+      });
+    });
+
+    const cols = Math.max(4, Math.round((w - 80) / 90));
+    const rows = Math.max(3, Math.round((h - 80) / 90));
+    const stepX = (w - 80) / cols;
+    const stepY = (h - 80) / rows;
+    const dSize = Math.min(stepX, stepY) * 0.34;
+    for (let col = 0; col < cols; col++) {
+      for (let row = 0; row < rows; row++) {
+        const dx = 40 + stepX * (col + 0.5);
+        const dy = 40 + stepY * (row + 0.5);
+        const nearMedallion = centers.some(([mx, my], idx) => {
+          const clearR = maxR * (!isHorizontal && !isSquare && idx === 1 ? 1.32 : 1.18);
+          return Math.hypot(dx - mx, dy - my) < clearR;
+        });
+        if (nearMedallion) continue;
+        polys.push([[dx, dy - dSize], [dx + dSize, dy], [dx, dy + dSize], [dx - dSize, dy]]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_arche_treillis") {
+    const archH = Math.min(h * 0.36, w * 0.45);
+    const baseY = archH + 30;
+    const rOut = Math.min(w * 0.44, archH * 0.92);
+    const rIn = rOut * 0.25;
+    const rays = Math.max(7, Math.round(w / 80));
+    for (let i = 0; i < rays; i++) {
+      const a0 = Math.PI - (i / rays) * Math.PI + 0.03;
+      const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.03;
+      polys.push([
+        [cx + Math.cos(a0) * rIn, baseY - Math.sin(a0) * rIn],
+        [cx + Math.cos(a0) * rOut, baseY - Math.sin(a0) * rOut],
+        [cx + Math.cos(a1) * rOut, baseY - Math.sin(a1) * rOut],
+        [cx + Math.cos(a1) * rIn, baseY - Math.sin(a1) * rIn],
+      ]);
+    }
+    const startY = baseY + 60;
+    const availH = h - startY - 40;
+    if (availH > 70) {
+      const cols = Math.max(3, Math.round((w - 80) / 160));
+      const rows = Math.max(1, Math.round(availH / 145));
+      const stepX = (w - 80) / cols;
+      const stepY = availH / rows;
+      const rx = stepX * 0.36, ry = stepY * 0.36;
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const x = 40 + stepX * (c + 0.5);
+          const y = startY + stepY * (r + 0.5);
+          polys.push([[x, y - ry], [x + rx, y], [x, y + ry], [x - rx, y]]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_moucharabieh") {
+    const cols = Math.max(2, Math.round((w - 80) / 180));
+    const rows = Math.max(2, Math.round((h - 80) / 180));
+    const stepX = (w - 80) / cols;
+    const stepY = (h - 80) / rows;
+    const radOut = Math.min(stepX, stepY) * 0.39;
+    const radIn = radOut * 0.46;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = 40 + stepX * (c + 0.5);
+        const y = 40 + stepY * (r + 0.5);
+        const star: Poly = [];
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const rad = k % 2 === 0 ? radOut : radIn;
+          star.push([x + Math.cos(a) * rad, y + Math.sin(a) * rad]);
+        }
+        polys.push(star);
+        if (r < rows - 1 && c < cols - 1) {
+          const mx = x + stepX / 2, my = y + stepY / 2;
+          const d = Math.min(stepX, stepY) * 0.15;
+          polys.push([[mx, my - d], [mx + d, my], [mx, my + d], [mx - d, my]]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_savane_baobabs") {
+    const sunX = w * 0.76, sunY = h * 0.22;
+    const sunR = Math.min(w, h) * 0.16;
+    for (let i = 0; i < 16; i++) {
+      const a0 = (i / 16) * Math.PI * 2 + 0.03;
+      const a1 = ((i + 1) / 16) * Math.PI * 2 - 0.03;
+      polys.push([
+        [sunX + Math.cos(a0) * (sunR * 0.36), sunY + Math.sin(a0) * (sunR * 0.36)],
+        [sunX + Math.cos(a0) * sunR, sunY + Math.sin(a0) * sunR],
+        [sunX + Math.cos(a1) * sunR, sunY + Math.sin(a1) * sunR],
+        [sunX + Math.cos(a1) * (sunR * 0.36), sunY + Math.sin(a1) * (sunR * 0.36)],
+      ]);
+    }
+    const trunkStart = h * 0.38;
+    const rows = Math.max(2, Math.round((h - trunkStart - 100) / 160));
+    const rowH = (h - trunkStart - 100) / rows;
+    for (let row = 0; row < rows; row++) {
+      const y = trunkStart + row * rowH;
+      polys.push([[45, y], [w * 0.2, y - 12], [w * 0.2, y + rowH * 0.65], [45, y + rowH * 0.75]]);
+      polys.push([[w * 0.34, y - 12], [w * 0.66, y - 12], [w * 0.66, y + rowH * 0.65], [w * 0.34, y + rowH * 0.65]]);
+      polys.push([[w * 0.8, y - 12], [w - 45, y], [w - 45, y + rowH * 0.75], [w * 0.8, y + rowH * 0.65]]);
+    }
+    const blades = Math.max(8, Math.round((w - 90) / 60));
+    const bStep = (w - 90) / blades;
+    for (let i = 0; i < blades; i++) {
+      const gx = 45 + bStep * (i + 0.5);
+      const gh = Math.min(100, h * 0.14) + (i % 3) * 18;
+      polys.push([[gx - 12, h - 35], [gx + (i % 2 === 0 ? 10 : -10), h - 35 - gh], [gx + 12, h - 35]]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_art_deco") {
+    const cols = Math.max(2, Math.round((w - 60) / 360));
+    const rows = Math.max(1, Math.round((h - 60) / 340));
+    const cellW = (w - 60) / cols;
+    const cellH = (h - 60) / rows;
+    const maxR = Math.min(cellW * 0.46, cellH * 0.88);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = 30 + cellW * (c + 0.5);
+        const y = 30 + cellH * (r + 0.94);
+        for (let aIdx = 0; aIdx < 4; aIdx++) {
+          const rIn = maxR * (0.14 + aIdx * 0.22);
+          const rOut = rIn + maxR * 0.14;
+          const fan: Poly = [];
+          for (let i = 0; i <= 18; i++) {
+            const ang = Math.PI - (i / 18) * Math.PI;
+            fan.push([x + Math.cos(ang) * rOut, y - Math.sin(ang) * rOut]);
+          }
+          for (let i = 18; i >= 0; i--) {
+            const ang = Math.PI - (i / 18) * Math.PI;
+            fan.push([x + Math.cos(ang) * rIn, y - Math.sin(ang) * rIn]);
+          }
+          polys.push(fan);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  // "auto_parametrique_3d"
+  const cols = Math.max(4, Math.round((w - 80) / 80));
+  const rows = Math.max(3, Math.round((h - 80) / 80));
+  const stepX = (w - 80) / cols;
+  const stepY = (h - 80) / rows;
+  const baseR = Math.min(stepX, stepY) * 0.32;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const hx = 40 + c * stepX + stepX / 2;
+      const hy = 40 + r * stepY + stepY / 2;
+      const wave = Math.sin(c * 0.55 + r * 0.28) * Math.cos(r * 0.18 - c * 0.25);
+      const rad = Math.max(baseR * 0.38, baseR + wave * (baseR * 0.56));
+      const hex: Poly = [];
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        hex.push([hx + Math.cos(a) * rad, hy + Math.sin(a) * rad]);
+      }
+      polys.push(hex);
+    }
+  }
+  return { polys, w, h };
+}
 }
