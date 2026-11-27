@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_AUTO_DESIGNS,
@@ -170,13 +169,6 @@ function App() {
 
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
-  useEffect(() => {
-    if (!activeCustomId) return;
-    const iw = Math.max(200, w - 2 * margin);
-    const ih = Math.max(200, h - 2 * margin);
-    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih));
-  }, [activeCustomId, w, h, margin]);
-
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
@@ -185,6 +177,13 @@ function App() {
   const [mode, setMode] = useState<"stretch" | "fit" | "tile">("stretch");
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
+
+  useEffect(() => {
+    if (!activeCustomId) return;
+    const iw = Math.max(200, w - 2 * margin);
+    const ih = Math.max(200, h - 2 * margin);
+    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih));
+  }, [activeCustomId, w, h, margin]);
 
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
@@ -474,7 +473,6 @@ function App() {
               </div>
             )}
 
-            {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {sourceTab === "custom" && (
               <div className="space-y-2.5 text-xs">
                 <p className="text-muted-foreground">
@@ -498,6 +496,8 @@ function App() {
                 </div>
               </div>
             )}
+
+            {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
 
@@ -505,7 +505,7 @@ function App() {
             <div className="step"><span className="step-n">2</span>Dimensions Ouvrage (mm)</div>
             <span className="label">Préréglage tôlerie</span>
             <select className="field" value={preset} onChange={(e) => pickPreset(e.target.value)}>
-            {groups.map((g) => <optgroup key={g} label={g}>{PRESETS.filter((p) => p.group === g).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>)}
+              {groups.map((g) => <optgroup key={g} label={g}>{PRESETS.filter((p) => p.group === g).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>)}
               <option value="custom">Sur mesure</option>
             </select>
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -523,11 +523,10 @@ function App() {
             <span className="label">Cadre plein / marge de soudure (mm)</span>
             <input className="field" type="number" min={0} value={margin} onChange={(e) => setMargin(Math.max(0, +e.target.value))} />
             <span className="label mt-3">Ajustement du motif</span>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-secondary p-1">
-            <button className={`seg ${mode === "cover" ? "seg-on" : ""}`} onClick={() => setMode("cover")}>Remplir sans déformer</button>
-            <button className={`seg ${mode === "fit" ? "seg-on" : ""}`} onClick={() => setMode("fit")}>Entier centré</button>
-            <button className={`seg ${mode === "tile" ? "seg-on" : ""}`} onClick={() => setMode("tile")}>Mosaïque répétée</button>
-            <button className={`seg ${mode === "stretch" ? "seg-on" : ""}`} onClick={() => setMode("stretch")}>Étirer libre</button>
+            <div className="flex gap-1 rounded-md bg-secondary p-1">
+              <button className={`seg ${mode === "stretch" ? "seg-on" : ""}`} onClick={() => setMode("stretch")}>Remplir l'ouvrage</button>
+              <button className={`seg ${mode === "fit" ? "seg-on" : ""}`} onClick={() => setMode("fit")}>Proportionnel</button>
+              <button className={`seg ${mode === "tile" ? "seg-on" : ""}`} onClick={() => setMode("tile")}>Mosaïque</button>
             </div>
             {mode === "tile" && <div className="mt-2"><span className="label">Largeur d'un motif (mm)</span><input className="field" type="number" min={10} value={tileW} onChange={(e) => setTileW(Math.max(10, +e.target.value))} /></div>}
 
