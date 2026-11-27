@@ -1,10 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CUSTOM_AUTO_DESIGNS,
   LIBRARY_MOTIFS,
   PRESETS,
   THICKNESSES,
   computeLayout,
+  generateCustomSizedMotif,
   generateLibraryMotif,
   generateStencilTextPolys,
   polyToPath,
@@ -12,6 +15,7 @@ import {
   toDXF,
   toSVG,
   tracedataToPolys,
+  type CustomAutoDesignId,
   type LibraryMotifId,
   type Poly,
   type Pt,
@@ -144,7 +148,8 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 }
 
 function App() {
-  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library">("image");
+  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("image");
+  const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
 
   const [source, setSource] = useState<string | null>(null);
   const [rectified, setRectified] = useState<string | null>(null);
@@ -165,12 +170,19 @@ function App() {
 
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
+  useEffect(() => {
+    if (!activeCustomId) return;
+    const iw = Math.max(200, w - 2 * margin);
+    const ih = Math.max(200, h - 2 * margin);
+    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih));
+  }, [activeCustomId, w, h, margin]);
+
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
   const [angle, setAngle] = useState(0);
   const [margin, setMargin] = useState(30);
-  const [mode, setMode] = useState<"cover" | "stretch" | "fit" | "tile">("cover");  
+  const [mode, setMode] = useState<"stretch" | "fit" | "tile">("stretch");
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
 
@@ -195,6 +207,7 @@ function App() {
 
   async function onFile(f?: File) {
     if (!f) return;
+    setActiveCustomId(null);
     setErr(null); setTrace(null); setRectified(null);
     setCorners([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
     const res = await fileToDataUrl(f);
@@ -223,6 +236,7 @@ function App() {
   async function vectorize() {
     const src = rectified ?? source;
     if (!src) return;
+    setActiveCustomId(null);
     setBusy("Vectorisation haute précision…"); setErr(null);
     try {
       const img = await loadImage(src);
@@ -280,6 +294,7 @@ function App() {
   }
 
   function applyStencilText() {
+    setActiveCustomId(null);
     setErr(null);
     const res = generateStencilTextPolys(stencilText, stencilBridge);
     if (res.polys.length === 0) {
@@ -290,8 +305,18 @@ function App() {
   }
 
   function applyLibraryMotif(type: LibraryMotifId) {
+    setActiveCustomId(null);
     setErr(null);
     setTrace(generateLibraryMotif(type));
+  }
+
+  function applyCustomSizedMotif(id: CustomAutoDesignId) {
+    setErr(null);
+    setActiveCustomId(id);
+    setMode("fit");
+    const iw = Math.max(200, w - 2 * margin);
+    const ih = Math.max(200, h - 2 * margin);
+    setTrace(generateCustomSizedMotif(id, iw, ih));
   }
 
   function pickPreset(id: string) {
@@ -324,10 +349,11 @@ function App() {
           <section className="panel">
             <div className="step"><span className="step-n">1</span>Source & Préparation du Motif</div>
 
-            <div className="mb-3 flex gap-1 rounded-md bg-secondary p-1">
+            <div className="mb-3 grid grid-cols-2 gap-1 rounded-md bg-secondary p-1 sm:grid-cols-4">
               <button className={`seg ${sourceTab === "image" ? "seg-on" : ""}`} onClick={() => setSourceTab("image")}>Photo / Croquis</button>
               <button className={`seg ${sourceTab === "text" ? "seg-on" : ""}`} onClick={() => setSourceTab("text")}>Texte Pochoir</button>
               <button className={`seg ${sourceTab === "library" ? "seg-on" : ""}`} onClick={() => setSourceTab("library")}>Modèles CNC</button>
+              <button className={`seg ${sourceTab === "custom" ? "seg-on" : ""}`} onClick={() => setSourceTab("custom")}>Sur Mesure</button>
             </div>
 
             {sourceTab === "image" && (
@@ -449,6 +475,29 @@ function App() {
             )}
 
             {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
+            {sourceTab === "custom" && (
+              <div className="space-y-2.5 text-xs">
+                <p className="text-muted-foreground">
+                  Ces modèles se recalculent <strong className="text-foreground">automatiquement aux dimensions exactes ({w} × {h} mm)</strong> sans jamais déformer les cercles :
+                </p>
+                <div className="space-y-1.5">
+                  {CUSTOM_AUTO_DESIGNS.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => applyCustomSizedMotif(item.id)}
+                      className={`w-full rounded border px-3 py-2 text-left transition ${
+                        activeCustomId === item.id
+                          ? "border-primary bg-primary/15"
+                          : "border-border bg-secondary/60 hover:border-primary hover:bg-secondary"
+                      }`}
+                    >
+                      <div className="font-semibold text-foreground">{item.label}</div>
+                      <div className="text-[11px] text-muted-foreground">{item.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
           </section>
 
