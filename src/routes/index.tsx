@@ -331,14 +331,25 @@ function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/90 px-5 py-3 backdrop-blur">
         <div className="flex items-center gap-3">
-          <div className="h-3 w-3 rotate-45 bg-primary" />
-          <h1 className="text-lg font-extrabold tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
-          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">CAO / FAO · Découpe Laser & Plasma CNC</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 border border-primary/40">
+            <div className="h-3.5 w-3.5 rotate-45 bg-primary shadow-[0_0_10px_#f97316]" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-black tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
+              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
+                CNC 1:1 READY
+              </span>
+            </div>
+            <p className="hidden font-mono text-[11px] text-muted-foreground sm:block">Studio CAO / FAO · Découpe Laser Fibre & Plasma</p>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>Export SVG</button>
+        <div className="flex items-center gap-2">
+          <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>
+            Export SVG
+          </button>
           <button className="btn-primary" disabled={!trace} onClick={() => download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH, layout.floatingIndices), "application/dxf")}>
             Export DXF 1:1 (mm)
           </button>
