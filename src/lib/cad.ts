@@ -298,9 +298,23 @@ export type LibraryMotifId =
   | "kora_harmonie"
   | "zellige_labyrinthe"
   | "bambou_zen"
-  | "vortex_fibonacci";
+  | "vortex_fibonacci"
+  | "grand_portail_royal"
+  | "cordoue_12_pointes"
+  | "fresque_savane"
+  | "kufi_geometrique"
+  | "cathedrale_ogives"
+  | "parametrique_3d";
 
 export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: string; desc: string }[] = [
+  // Haute Complexité / Prestige (Nouveaux)
+  { id: "grand_portail_royal", label: "★ Grand Portail Royal — Triple Rosace", category: "Haute Complexité / Prestige", desc: "3 médaillons rayonnants + dentelle géométrique haute densité" },
+  { id: "cordoue_12_pointes", label: "★ Moucharabieh Cordoue 12 Pointes", category: "Haute Complexité / Prestige", desc: "Pavage islamique complexe rosaces 12 branches & étoiles" },
+  { id: "fresque_savane", label: "★ Grande Fresque Savane & Baobabs", category: "Haute Complexité / Prestige", desc: "Scène panoramique complète pour portail prestige" },
+  { id: "kufi_geometrique", label: "★ Labyrinthe Kufi Architectural", category: "Haute Complexité / Prestige", desc: "Entrelacs orthogonaux inspirés de l'art koufique" },
+  { id: "cathedrale_ogives", label: "★ Vitrail Rosace & Triple Ogive", category: "Haute Complexité / Prestige", desc: "Architecture gothique lancéolée à 16 rayons" },
+  { id: "parametrique_3d", label: "★ Paramétrique 3D — Vague Topographique", category: "Haute Complexité / Prestige", desc: "Effet relief 3D par modulation d'ouvertures" },
+
   // Portes & Portails
   { id: "medaillon_porte", label: "Médaillon Central & Treillis (Porte)", category: "Portes & Portails", desc: "Rosace centrale entourée d'un maillage diamant" },
   { id: "sahel_bogolan", label: "Sahel Royal — Bogolan & Cauris", category: "Portes & Portails", desc: "Design exclusif afro-contemporain chevrons et cauris" },
@@ -328,7 +342,7 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
   { id: "nid_abeille", label: "Alvéoles Nid d'Abeille", category: "Grilles & Garde-corps", desc: "Hexagones dégradés modernes" },
 ];
 
-/** Bibliothèque de 20 modèles complets et rigides prêts pour la découpe laser/plasma. */
+/** Bibliothèque de 26 modèles complets et rigides prêts pour la découpe laser/plasma. */
 export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
 
@@ -359,12 +373,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
       for (let row = 0; row < 10; row++) {
         const x = 110 + col * 170;
         const y = 420 + row * 155;
-        polys.push([
-          [x, y - 55],
-          [x + 62, y],
-          [x, y + 55],
-          [x - 62, y],
-        ]);
+        polys.push([[x, y - 55], [x + 62, y], [x, y + 55], [x - 62, y]]);
       }
     }
     const rays = 11;
@@ -564,34 +573,22 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         const dx = 110 + col * 170;
         const dy = 135 + row * 166;
         if (Math.hypot(dx - cx, dy - cy) < 355) continue;
-        polys.push([
-          [dx, dy - 56],
-          [dx + 60, dy],
-          [dx, dy + 56],
-          [dx - 60, dy],
-        ]);
+        polys.push([[dx, dy - 56], [dx + 60, dy], [dx, dy + 56], [dx - 60, dy]]);
       }
     }
     return { polys, w, h };
   }
 
-  // --- 10 NOUVEAUX MODÈLES EXCLUSIFS ---
-
   if (type === "sahel_bogolan") {
     const w = 900, h = 2100, cx = 450;
-    // Colonnes latérales de chevrons Bogolan (gauche et droite)
     for (let row = 0; row < 14; row++) {
       const y = 110 + row * 138;
-      // Chevron gauche
       polys.push([[70, y], [180, y - 42], [180, y + 10], [70, y + 52]]);
-      // Chevron droit
       polys.push([[830, y], [720, y - 42], [720, y + 10], [830, y + 52]]);
-      // Motif central alterné : losange double + cauris
       if (row % 2 === 0) {
         polys.push([[cx, y - 48], [cx + 150, y], [cx + 75, y + 24], [cx, y - 12], [cx - 75, y + 24], [cx - 150, y]]);
         polys.push([[cx, y + 14], [cx + 65, y + 48], [cx, y + 82], [cx - 65, y + 48]]);
       } else {
-        // Deux cauris symétriques séparés par un pont central
         polys.push([[cx - 140, y + 15], [cx - 80, y - 22], [cx - 22, y + 15], [cx - 80, y + 52]]);
         polys.push([[cx + 22, y + 15], [cx + 80, y - 22], [cx + 140, y + 15], [cx + 80, y + 52]]);
       }
@@ -601,7 +598,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "alhambra_imperial") {
     const w = 900, h = 2100, cx = 450;
-    // Double arc supérieur (couronne extérieure + intérieure)
     for (const [rIn, rOut, count] of [[240, 355, 13], [110, 210, 9]] as [number, number, number][]) {
       for (let i = 0; i < count; i++) {
         const a0 = Math.PI - (i / count) * Math.PI + 0.025;
@@ -615,7 +611,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         ]);
       }
     }
-    // Corps central : 3 colonnes d'entrelacs géométriques (losanges + sabliers)
     for (let row = 0; row < 9; row++) {
       const y = 540 + row * 165;
       for (const x of [170, 450, 730]) {
@@ -630,7 +625,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "baobab_sacre") {
     const w = 900, h = 2100, cx = 450;
-    // Rayons solaires derrière la canopée (en haut)
     for (let i = 0; i < 11; i++) {
       const a0 = Math.PI * 1.05 + (i / 11) * Math.PI * 0.9 + 0.02;
       const a1 = Math.PI * 1.05 + ((i + 1) / 11) * Math.PI * 0.9 - 0.02;
@@ -642,25 +636,20 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         [cx + Math.cos(a1) * 230, sy + Math.sin(a1) * 230],
       ]);
     }
-    // Feuillage en nuages ajourés (2 rangées courbes)
     for (let i = -3; i <= 3; i++) {
-      const lx = cx + i * 105;
-      const ly = 560 + Math.abs(i) * 24;
+      const lx = cx + i * 105, ly = 560 + Math.abs(i) * 24;
       polys.push([[lx - 38, ly], [lx, ly - 52], [lx + 38, ly], [lx, ly + 42]]);
     }
     for (let i = -2; i <= 2; i++) {
-      const lx = cx + i * 115;
-      const ly = 685 + Math.abs(i) * 18;
+      const lx = cx + i * 115, ly = 685 + Math.abs(i) * 18;
       polys.push([[lx - 34, ly], [lx, ly - 44], [lx + 34, ly], [lx, ly + 36]]);
     }
-    // Ajours latéraux entourant le tronc massif du Baobab (gauche et droite)
     for (let row = 0; row < 6; row++) {
       const y = 830 + row * 175;
       const trunkW = 115 + (row === 0 || row === 5 ? 45 : 0);
       polys.push([[80, y], [cx - trunkW, y - 25], [cx - trunkW, y + 115], [80, y + 135]]);
       polys.push([[cx + trunkW, y - 25], [820, y], [820, y + 135], [cx + trunkW, y + 115]]);
     }
-    // Racines inférieures ajourées
     for (let i = -2; i <= 2; i++) {
       const rx = cx + i * 120;
       polys.push([[rx - 36, 1960], [rx, 1885], [rx + 36, 1960]]);
@@ -670,16 +659,13 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "dune_cinetique") {
     const w = 900, h = 2100;
-    const cols = 7;
-    const colStep = (w - 140) / cols;
+    const cols = 7, colStep = (w - 140) / cols;
     for (let c = 0; c < cols; c++) {
       const baseX = 70 + c * colStep + colStep / 2;
-      const leftPts: Poly = [];
-      const rightPts: Poly = [];
+      const leftPts: Poly = [], rightPts: Poly = [];
       const steps = 42;
       for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const y = 80 + t * (h - 160);
+        const t = i / steps, y = 80 + t * (h - 160);
         const wave = Math.sin(t * Math.PI * 4 + c * 0.75) * 34;
         const halfThick = 14 + Math.sin(t * Math.PI * 2 + c) * 10;
         leftPts.push([baseX + wave - halfThick, y]);
@@ -692,7 +678,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "astrolabe") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    // 3 anneaux gradués segmentés (avec ponts cardinaux)
     for (const [rIn, rOut, segs] of [[110, 165, 8], [210, 285, 12], [330, 415, 16]] as [number, number, number][]) {
       for (let i = 0; i < segs; i++) {
         const a0 = (i / segs) * Math.PI * 2 + 0.045;
@@ -705,7 +690,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         ]);
       }
     }
-    // Étoile boussole centrale à 8 pointes
     const compass: Poly = [];
     for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2;
@@ -742,20 +726,13 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "kora_harmonie") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    // Cordes verticales ajourées dans le cercle central
     for (let i = -4; i <= 4; i++) {
       const x = cx + i * 38;
       const halfH = Math.sqrt(Math.max(0, 210 * 210 - (i * 38) * (i * 38)));
       if (halfH > 35) {
-        polys.push([
-          [x - 10, cy - halfH],
-          [x + 10, cy - halfH],
-          [x + 10, cy + halfH],
-          [x - 10, cy + halfH],
-        ]);
+        polys.push([[x - 10, cy - halfH], [x + 10, cy - halfH], [x + 10, cy + halfH], [x - 10, cy + halfH]]);
       }
     }
-    // Ondes acoustiques concentriques à gauche et à droite
     for (const r of [265, 335, 405]) {
       for (const side of [-1, 1]) {
         const arc: Poly = [];
@@ -776,23 +753,16 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
   }
 
   if (type === "zellige_labyrinthe") {
-    const w = 1000, h = 1000;
-    const step = 180;
+    const w = 1000, h = 1000, step = 180;
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
-        const cx = 140 + c * step;
-        const cy = 140 + r * step;
-        // Croix zellige à 12 sommets
+        const cx = 140 + c * step, cy = 140 + r * step;
         const arm = 66, wArm = 24;
         polys.push([
-          [cx - wArm, cy - arm], [cx + wArm, cy - arm],
-          [cx + wArm, cy - wArm], [cx + arm, cy - wArm],
-          [cx + arm, cy + wArm], [cx + wArm, cy + wArm],
-          [cx + wArm, cy + arm], [cx - wArm, cy + arm],
-          [cx - wArm, cy + wArm], [cx - arm, cy + wArm],
-          [cx - arm, cy - wArm], [cx - wArm, cy - wArm],
+          [cx - wArm, cy - arm], [cx + wArm, cy - arm], [cx + wArm, cy - wArm], [cx + arm, cy - wArm],
+          [cx + arm, cy + wArm], [cx + wArm, cy + wArm], [cx + wArm, cy + arm], [cx - wArm, cy + arm],
+          [cx - wArm, cy + wArm], [cx - arm, cy + wArm], [cx - arm, cy - wArm], [cx - wArm, cy - wArm],
         ]);
-        // Étoile intercalaire entre les croix
         if (r < 4 && c < 4) {
           const mx = cx + step / 2, my = cy + step / 2;
           polys.push([
@@ -810,48 +780,235 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     const stalks = [140, 310, 500, 690, 860];
     stalks.forEach((sx, idx) => {
       const tilt = (idx % 2 === 0 ? 1 : -1) * 18;
-      const segs = 4;
-      for (let s = 0; s < segs; s++) {
-        const y0 = 65 + s * 225;
-        const y1 = y0 + 195;
-        const x0 = sx + (s - 1.5) * tilt;
-        const x1 = sx + (s - 0.5) * tilt;
-        polys.push([
-          [x0 - 16, y0],
-          [x0 + 16, y0],
-          [x1 + 16, y1],
-          [x1 - 16, y1],
-        ]);
-        // Feuille fine sortant du nœud
+      for (let s = 0; s < 4; s++) {
+        const y0 = 65 + s * 225, y1 = y0 + 195;
+        const x0 = sx + (s - 1.5) * tilt, x1 = sx + (s - 0.5) * tilt;
+        polys.push([[x0 - 16, y0], [x0 + 16, y0], [x1 + 16, y1], [x1 - 16, y1]]);
         const dir = (s + idx) % 2 === 0 ? 1 : -1;
-        polys.push([
-          [x1 + dir * 24, y1],
-          [x1 + dir * 75, y1 - 32],
-          [x1 + dir * 115, y1 - 18],
-          [x1 + dir * 65, y1 + 10],
-        ]);
+        polys.push([[x1 + dir * 24, y1], [x1 + dir * 75, y1 - 32], [x1 + dir * 115, y1 - 18], [x1 + dir * 65, y1 + 10]]);
       }
     });
     return { polys, w, h };
   }
 
-  // "vortex_fibonacci" : Spirale de facettes triangulaires convergeant vers le centre
-  const w = 1000, h = 1000, cx = 500, cy = 500;
-  const rings = 6;
-  const sectors = 16;
-  for (let rIdx = 0; rIdx < rings; rIdx++) {
-    const r0 = 75 + rIdx * 62;
-    const r1 = r0 + 44;
-    const twist = rIdx * 0.22;
-    for (let s = 0; s < sectors; s++) {
-      const a0 = twist + (s / sectors) * Math.PI * 2 + 0.03;
-      const a1 = twist + ((s + 1) / sectors) * Math.PI * 2 - 0.03;
-      const aNext = a1 + 0.18;
+  if (type === "vortex_fibonacci") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    const rings = 6, sectors = 16;
+    for (let rIdx = 0; rIdx < rings; rIdx++) {
+      const r0 = 75 + rIdx * 62, r1 = r0 + 44, twist = rIdx * 0.22;
+      for (let s = 0; s < sectors; s++) {
+        const a0 = twist + (s / sectors) * Math.PI * 2 + 0.03;
+        const a1 = twist + ((s + 1) / sectors) * Math.PI * 2 - 0.03;
+        const aNext = a1 + 0.18;
+        polys.push([
+          [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0],
+          [cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0],
+          [cx + Math.cos(aNext) * r1, cy + Math.sin(aNext) * r1],
+        ]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  // --- 6 NOUVEAUX MODÈLES HAUTE COMPLEXITÉ / PRESTIGE ---
+
+  if (type === "grand_portail_royal") {
+    const w = 900, h = 2100, cx = 450;
+    const centersY = [390, 1050, 1710];
+    // 3 grands médaillons rayonnants superposés
+    centersY.forEach((cy, mIdx) => {
+      const rings = mIdx === 1 ? [85, 165, 255] : [75, 145, 215];
+      rings.forEach((r, rIdx) => {
+        const petals = (rIdx + 2) * 8;
+        for (let i = 0; i < petals; i++) {
+          const a0 = (i / petals) * Math.PI * 2 + 0.025;
+          const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.025;
+          const am = (a0 + a1) / 2;
+          polys.push([
+            [cx + Math.cos(a0) * (r - 24), cy + Math.sin(a0) * (r - 24)],
+            [cx + Math.cos(am) * (r + 30), cy + Math.sin(am) * (r + 30)],
+            [cx + Math.cos(a1) * (r - 24), cy + Math.sin(a1) * (r - 24)],
+          ]);
+        }
+      });
+    });
+    // Dentelle géométrique haute densité remplissant tout l'espace autour des 3 rosaces
+    for (let col = 0; col < 9; col++) {
+      for (let row = 0; row < 22; row++) {
+        const dx = 85 + col * 91;
+        const dy = 85 + row * 92;
+        const nearMedallion = centersY.some((cy, idx) => Math.hypot(dx - cx, dy - cy) < (idx === 1 ? 305 : 265));
+        if (nearMedallion) continue;
+        polys.push([
+          [dx, dy - 32],
+          [dx + 32, dy],
+          [dx, dy + 32],
+          [dx - 32, dy],
+        ]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "cordoue_12_pointes") {
+    const w = 1000, h = 1000;
+    const centers: Pt[] = [
+      [280, 280], [720, 280], [500, 500], [280, 720], [720, 720],
+    ];
+    for (const [cx, cy] of centers) {
+      // Étoile à 12 pointes + couronne de 12 pétales losanges
+      const star12: Poly = [];
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const r = k % 2 === 0 ? 88 : 42;
+        star12.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      }
+      polys.push(star12);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const px = cx + Math.cos(a) * 138;
+        const py = cy + Math.sin(a) * 138;
+        const cos = Math.cos(a), sin = Math.sin(a);
+        const local: Pt[] = [[-30, 0], [0, -18], [30, 0], [0, 18]];
+        polys.push(local.map(([lx, ly]) => [px + lx * cos - ly * sin, py + lx * sin + ly * cos]));
+      }
+    }
+    // Croix d'angle et de bordure pour verrouiller toute la grille
+    const joints: Pt[] = [[500, 140], [140, 500], [860, 500], [500, 860]];
+    for (const [jx, jy] of joints) {
       polys.push([
-        [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0],
-        [cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0],
-        [cx + Math.cos(aNext) * r1, cy + Math.sin(aNext) * r1],
+        [jx - 16, jy - 54], [jx + 16, jy - 54], [jx + 16, jy - 16], [jx + 54, jy - 16],
+        [jx + 54, jy + 16], [jx + 16, jy + 16], [jx + 16, jy + 54], [jx - 16, jy + 54],
+        [jx - 16, jy + 16], [jx - 54, jy + 16], [jx - 54, jy - 16], [jx - 16, jy - 16],
       ]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "fresque_savane") {
+    const w = 1500, h = 2200;
+    // Grand soleil rayonnant en haut à droite
+    const sunX = 1120, sunY = 440;
+    for (let i = 0; i < 16; i++) {
+      const a0 = (i / 16) * Math.PI * 2 + 0.03;
+      const a1 = ((i + 1) / 16) * Math.PI * 2 - 0.03;
+      polys.push([
+        [sunX + Math.cos(a0) * 95, sunY + Math.sin(a0) * 95],
+        [sunX + Math.cos(a0) * 260, sunY + Math.sin(a0) * 260],
+        [sunX + Math.cos(a1) * 260, sunY + Math.sin(a1) * 260],
+        [sunX + Math.cos(a1) * 95, sunY + Math.sin(a1) * 95],
+      ]);
+    }
+    // Nuages & oiseaux géométriques en haut à gauche
+    for (let i = 0; i < 5; i++) {
+      const bx = 220 + i * 135, by = 280 + (i % 2) * 75;
+      polys.push([[bx - 45, by], [bx, by - 26], [bx + 45, by], [bx, by - 8]]);
+    }
+    // Ajours architecturaux encadrant 2 grands acacias/baobabs (gauche & droite)
+    for (let row = 0; row < 7; row++) {
+      const y = 780 + row * 165;
+      // Fenêtres verticales à gauche, au centre et à droite des troncs
+      polys.push([[90, y], [290, y - 20], [290, y + 105], [90, y + 125]]);
+      polys.push([[510, y - 20], [990, y - 20], [990, y + 105], [510, y + 105]]);
+      polys.push([[1210, y - 20], [1410, y], [1410, y + 125], [1210, y + 105]]);
+    }
+    // Herbes hautes de savane ajourées sur toute la base inférieure
+    for (let i = 0; i < 22; i++) {
+      const gx = 95 + i * 62;
+      const gh = 110 + (i % 3) * 45;
+      polys.push([[gx - 14, 2110], [gx + (i % 2 === 0 ? 12 : -12), 2110 - gh], [gx + 14, 2110]]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "kufi_geometrique") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    // 4 cadres concentriques segmentés par des ponts orthogonaux en croix
+    const rings = [110, 200, 290, 380];
+    rings.forEach((r, idx) => {
+      const thick = 34;
+      const gap = 36;
+      // 4 segments en L (Haut-Gauche, Haut-Droit, Bas-Droit, Bas-Gauche)
+      const quads: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      quads.forEach(([sx, sy], qIdx) => {
+        if ((idx + qIdx) % 2 === 0) {
+          // Barre horizontale du quadrant
+          const x0 = cx + sx * gap;
+          const x1 = cx + sx * r;
+          const y0 = cy + sy * (r - thick);
+          const y1 = cy + sy * r;
+          polys.push([
+            [Math.min(x0, x1), Math.min(y0, y1)],
+            [Math.max(x0, x1), Math.min(y0, y1)],
+            [Math.max(x0, x1), Math.max(y0, y1)],
+            [Math.min(x0, x1), Math.max(y0, y1)],
+          ]);
+        } else {
+          // Barre verticale du quadrant
+          const x0 = cx + sx * (r - thick);
+          const x1 = cx + sx * r;
+          const y0 = cy + sy * gap;
+          const y1 = cy + sy * r;
+          polys.push([
+            [Math.min(x0, x1), Math.min(y0, y1)],
+            [Math.max(x0, x1), Math.min(y0, y1)],
+            [Math.max(x0, x1), Math.max(y0, y1)],
+            [Math.min(x0, x1), Math.max(y0, y1)],
+          ]);
+        }
+      });
+    });
+    // Cœur géométrique central
+    polys.push([[cx - 42, cy - 42], [cx + 42, cy - 42], [cx + 42, cy + 42], [cx - 42, cy + 42]]);
+    return { polys, w, h };
+  }
+
+  if (type === "cathedrale_ogives") {
+    const w = 900, h = 2100, cx = 450;
+    // Grande rosace gothique supérieure (16 rayons)
+    const roseY = 440;
+    for (const [rIn, rOut] of [[65, 175], [200, 325]] as [number, number][]) {
+      for (let i = 0; i < 16; i++) {
+        const a0 = (i / 16) * Math.PI * 2 + 0.03;
+        const a1 = ((i + 1) / 16) * Math.PI * 2 - 0.03;
+        polys.push([
+          [cx + Math.cos(a0) * rIn, roseY + Math.sin(a0) * rIn],
+          [cx + Math.cos(a0) * rOut, roseY + Math.sin(a0) * rOut],
+          [cx + Math.cos(a1) * rOut, roseY + Math.sin(a1) * rOut],
+          [cx + Math.cos(a1) * rIn, roseY + Math.sin(a1) * rIn],
+        ]);
+      }
+    }
+    // 3 lancettes ogivales verticales en partie basse (segmentées en 3 étages pour rigidité maximale)
+    const lancetX = [210, 450, 690];
+    for (const lx of lancetX) {
+      // Pointe ogivale supérieure
+      polys.push([[lx - 72, 1060], [lx, 870], [lx + 72, 1060]]);
+      // 2 registres verticaux inférieurs
+      polys.push([[lx - 72, 1110], [lx + 72, 1110], [lx + 72, 1520], [lx - 72, 1520]]);
+      polys.push([[lx - 72, 1570], [lx + 72, 1570], [lx + 72, 1980], [lx - 72, 1980]]);
+    }
+    return { polys, w, h };
+  }
+
+  // "parametrique_3d" : Grille paramétrique modulée créant une vague topographique 3D
+  const w = 900, h = 2100;
+  const cols = 10, rows = 24;
+  const stepX = (w - 120) / cols;
+  const stepY = (h - 140) / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cx = 60 + c * stepX + stepX / 2;
+      const cy = 70 + r * stepY + stepY / 2;
+      // Onde diagonale qui fait varier la taille de chaque cellule hexagonale
+      const wave = Math.sin(c * 0.55 + r * 0.28) * Math.cos(r * 0.18 - c * 0.25);
+      const rad = Math.max(10, 26 + wave * 15);
+      const hex: Poly = [];
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        hex.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+      }
+      polys.push(hex);
     }
   }
   return { polys, w, h };
