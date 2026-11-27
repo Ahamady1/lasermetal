@@ -20,6 +20,10 @@ import {
   type Pt,
 } from "@/lib/cad";
 
+// --- CODES D'ACCÈS CONFIGURABLES ---
+const PLATFORM_ACCESS_CODES = ["AHT2026", "LASERPRO", "ADMIN99"];
+const EXPORT_ACCESS_CODES = ["DXF2026", "EXPORT11", "AHTMASTER"];
+
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
@@ -147,6 +151,18 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 }
 
 function App() {
+  // --- ÉTATS DE SÉCURITÉ / CODES D'ACCÈS ---
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return sessionStorage.getItem("lasermetal_unlocked") === "1";
+  });
+  const [loginCode, setLoginCode] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [pendingExport, setPendingExport] = useState<"dxf" | "svg" | "pdf" | null>(null);
+  const [exportCodeInput, setExportCodeInput] = useState("");
+  const [exportCodeError, setExportCodeError] = useState<string | null>(null);
+
   const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("image");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
 
@@ -207,6 +223,53 @@ function App() {
   const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
   const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
+
+  function handlePlatformLogin(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = loginCode.trim().toUpperCase();
+    if (PLATFORM_ACCESS_CODES.includes(cleaned)) {
+      sessionStorage.setItem("lasermetal_unlocked", "1");
+      setIsUnlocked(true);
+      setLoginError(null);
+      setLoginCode("");
+    } else {
+      setLoginError("Code d'accès invalide. Contactez l'administrateur AHT Design.");
+    }
+  }
+
+  function handlePlatformLogout() {
+    sessionStorage.removeItem("lasermetal_unlocked");
+    setIsUnlocked(false);
+    setLoginCode("");
+  }
+
+  function requestProtectedExport(type: "dxf" | "svg" | "pdf") {
+    if (!trace) return;
+    setExportCodeInput("");
+    setExportCodeError(null);
+    setPendingExport(type);
+  }
+
+  function confirmProtectedExport(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = exportCodeInput.trim().toUpperCase();
+    if (!EXPORT_ACCESS_CODES.includes(cleaned)) {
+      setExportCodeError("Code de téléchargement incorrect.");
+      return;
+    }
+    const target = pendingExport;
+    setPendingExport(null);
+    setExportCodeInput("");
+    setExportCodeError(null);
+
+    if (target === "dxf") {
+      download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH, layout.floatingIndices), "application/dxf");
+    } else if (target === "svg") {
+      download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml");
+    } else if (target === "pdf") {
+      openQuotePDF();
+    }
+  }
 
   async function onFile(f?: File) {
     if (!f) return;
@@ -449,8 +512,101 @@ function App() {
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
+  // --- ÉCRAN DE CONNEXION PAR CODE D'ACCÈS ---
+  if (!isUnlocked) {
+    return (
+      <div className="blueprint flex min-h-screen items-center justify-center p-4 font-sans text-foreground">
+        <div className="panel w-full max-w-md space-y-5 p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-primary/40 bg-primary/15">
+              <div className="h-4 w-4 rotate-45 bg-primary shadow-[0_0_12px_#f97316]" />
+            </div>
+            <div>
+              <h1 className="text-xl font-black tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
+              <p className="font-mono text-xs text-muted-foreground">Accès réservé · Studio CAO / FAO CNC</p>
+            </div>
+          </div>
+
+          <form onSubmit={handlePlatformLogin} className="space-y-4">
+            <div>
+              <span className="label">Code d'accès plateforme</span>
+              <input
+                type="password"
+                className="field text-center font-mono text-base tracking-widest uppercase"
+                placeholder="••••••••"
+                value={loginCode}
+                onChange={(e) => setLoginCode(e.target.value)}
+                autoFocus
+              />
+            </div>
+            {loginError && (
+              <p className="rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {loginError}
+              </p>
+            )}
+            <button type="submit" className="btn-primary w-full py-2.5 text-sm">
+              Déverrouiller l'atelier
+            </button>
+          </form>
+
+          <p className="border-t border-border pt-3 text-center font-mono text-[11px] text-muted-foreground">
+            AHT Design · Découpe Laser Fibre & Plasma 1:1
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
+      {/* --- FENÊTRE MODALE DE CODE POUR TÉLÉCHARGEMENT --- */}
+      {pendingExport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="panel w-full max-w-sm space-y-4 p-5">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <span className="font-mono text-xs font-bold uppercase text-primary">
+                Validation Export {pendingExport.toUpperCase()}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingExport(null)}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                Fermer ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              Saisissez votre <strong className="text-foreground">code d'autorisation de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} 1:1 :
+            </p>
+
+            <form onSubmit={confirmProtectedExport} className="space-y-3">
+              <input
+                type="password"
+                className="field text-center font-mono text-base tracking-widest uppercase"
+                placeholder="CODE EXPORT"
+                value={exportCodeInput}
+                onChange={(e) => setExportCodeInput(e.target.value)}
+                autoFocus
+              />
+              {exportCodeError && (
+                <p className="rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                  {exportCodeError}
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className="btn-ghost w-full" onClick={() => setPendingExport(null)}>
+                  Annuler
+                </button>
+                <button type="submit" className="btn-primary w-full">
+                  Télécharger
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/90 px-5 py-3 backdrop-blur">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 border border-primary/40">
@@ -467,14 +623,21 @@ function App() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-ghost" disabled={!trace} onClick={openQuotePDF}>
+          <button className="btn-ghost" disabled={!trace} onClick={() => requestProtectedExport("pdf")}>
             Devis PDF
           </button>
-          <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>
+          <button className="btn-ghost" disabled={!trace} onClick={() => requestProtectedExport("svg")}>
             Export SVG
           </button>
-          <button className="btn-primary" disabled={!trace} onClick={() => download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH, layout.floatingIndices), "application/dxf")}>
+          <button className="btn-primary" disabled={!trace} onClick={() => requestProtectedExport("dxf")}>
             Export DXF 1:1 (mm)
+          </button>
+          <button
+            className="btn-ghost px-2.5 text-xs text-muted-foreground"
+            onClick={handlePlatformLogout}
+            title="Verrouiller la plateforme"
+          >
+            Verrouiller
           </button>
         </div>
       </header>
@@ -721,7 +884,7 @@ function App() {
                 <span className="text-muted-foreground">Total estimé :</span>
                 <span className="text-sm font-bold text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
               </div>
-              <button className="btn-ghost w-full text-xs" disabled={!trace} onClick={openQuotePDF}>
+              <button className="btn-ghost w-full text-xs" disabled={!trace} onClick={() => requestProtectedExport("pdf")}>
                 Imprimer / Exporter Devis PDF
               </button>
             </div>
