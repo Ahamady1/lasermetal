@@ -429,7 +429,7 @@ function App() {
 
             {sourceTab === "library" && (
               <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1 text-xs">
-                <p className="text-muted-foreground">10 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
+                <p className="text-muted-foreground">20 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
                 {["Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
                   <div key={cat} className="space-y-1.5">
                     <div className="font-semibold text-primary">{cat}</div>
