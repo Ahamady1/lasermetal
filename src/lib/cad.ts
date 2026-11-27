@@ -48,7 +48,7 @@ function pointInPoly(pt: Pt, poly: Poly): boolean {
 }
 
 export type LayoutOpts = {
-  w: number; h: number; margin: number; mode: "cover" | "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
+  w: number; h: number; margin: number; mode: "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
 };
 
 export type Layout = {
@@ -67,48 +67,6 @@ export type Layout = {
   cutoutAreaM2: number;
 };
 
-/** Découpe proprement un polygone fermé à l'intérieur du rectangle [xMin, yMin, xMax, yMax] (Sutherland-Hodgman). */
-function clipPolyToRect(poly: Poly, xMin: number, yMin: number, xMax: number, yMax: number): Poly {
-  let pts = poly;
-  const edges: { inside: (p: Pt) => boolean; intersect: (a: Pt, b: Pt) => Pt }[] = [
-    {
-      inside: (p) => p[0] >= xMin,
-      intersect: (a, b) => [xMin, a[1] + ((b[1] - a[1]) * (xMin - a[0])) / (b[0] - a[0] || 1e-9)],
-    },
-    {
-      inside: (p) => p[0] <= xMax,
-      intersect: (a, b) => [xMax, a[1] + ((b[1] - a[1]) * (xMax - a[0])) / (b[0] - a[0] || 1e-9)],
-    },
-    {
-      inside: (p) => p[1] >= yMin,
-      intersect: (a, b) => [a[0] + ((b[0] - a[0]) * (yMin - a[1])) / (b[1] - a[1] || 1e-9), yMin],
-    },
-    {
-      inside: (p) => p[1] <= yMax,
-      intersect: (a, b) => [a[0] + ((b[0] - a[0]) * (yMax - a[1])) / (b[1] - a[1] || 1e-9), yMax],
-    },
-  ];
-
-  for (const edge of edges) {
-    if (pts.length === 0) break;
-    const out: Poly = [];
-    for (let i = 0; i < pts.length; i++) {
-      const curr = pts[i]!;
-      const prev = pts[(i + pts.length - 1) % pts.length]!;
-      const currIn = edge.inside(curr);
-      const prevIn = edge.inside(prev);
-      if (currIn) {
-        if (!prevIn) out.push(edge.intersect(prev, curr));
-        out.push(curr);
-      } else if (prevIn) {
-        out.push(edge.intersect(prev, curr));
-      }
-    }
-    pts = out;
-  }
-  return pts;
-}
-
 export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: LayoutOpts): Layout {
   const t = Math.tan((Math.max(0, Math.min(60, o.angleDeg)) * Math.PI) / 180);
   const rise = o.w * t;
@@ -119,12 +77,7 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   const cuts: Poly[] = [];
 
   if (srcW > 0 && srcH > 0 && iw > 0 && ih > 0) {
-    if (o.mode === "cover") {
-      // Remplit 100 % de la surface SANS DÉFORMATION (cercles parfaitement ronds) et recadre proprement aux bords
-      const s = Math.max(iw / srcW, ih / srcH);
-      scaleX = s;
-      scaleY = s;
-    } else if (o.mode === "stretch") {
+    if (o.mode === "stretch") {
       scaleX = iw / srcW;
       scaleY = ih / srcH;
     } else if (o.mode === "fit") {
@@ -143,22 +96,13 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
       scaleX = finalS;
       scaleY = finalS;
     }
-
     const tw = srcW * scaleX, th = srcH * scaleY;
     const ox = o.margin + (iw - tw * cols) / 2;
     const oy = o.margin + (ih - th * rows) / 2;
-    const xMin = o.margin, yMin = o.margin, xMax = o.w - o.margin, yMax = o.h - o.margin;
-
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         for (const p of polys) {
-          let scaled: Poly = p.map(([x, y]) => [ox + c * tw + x * scaleX, oy + r * th + y * scaleY]);
-          if (o.mode === "cover") {
-            scaled = clipPolyToRect(scaled, xMin, yMin, xMax, yMax);
-          }
-          if (scaled.length >= 3 && polyArea(scaled) > 4) {
-            cuts.push(scaled.map(shear));
-          }
+          cuts.push(p.map(([x, y]) => shear([ox + c * tw + x * scaleX, oy + r * th + y * scaleY])));
         }
       }
     }
@@ -204,8 +148,8 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     rows,
     totalH: o.h + rise,
     rise,
-    motifW: Math.min(iw, srcW * scaleX),
-    motifH: Math.min(ih, srcH * scaleY),
+    motifW: srcW * scaleX,
+    motifH: srcH * scaleY,
     cutLengthMeters: totalCutMm / 1000,
     cutoutAreaM2: totalCutAreaMm2 / 1e6,
   };
@@ -402,7 +346,6 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
   { id: "nid_abeille", label: "Alvéoles Nid d'Abeille", category: "Grilles & Garde-corps", desc: "Hexagones dégradés modernes" },
 ];
 
-/** Bibliothèque de 26 modèles complets et rigides prêts pour la découpe laser/plasma. */
 export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
 
@@ -1018,7 +961,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     return { polys, w, h };
   }
 
-  // "parametrique_3d"
   const w = 900, h = 2100;
   const cols = 10, rows = 24;
   const stepX = (w - 120) / cols;
@@ -1040,43 +982,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
   return { polys, w, h };
 }
 
-const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
-
-export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
-  const L: string[] = [
-    "0", "SECTION", "2", "HEADER",
-    "9", "$ACADVER", "1", "AC1015",
-    "9", "$INSUNITS", "70", "4",
-    "9", "$MEASUREMENT", "70", "1",
-    "0", "ENDSEC",
-    "0", "SECTION", "2", "ENTITIES",
-  ];
-  const floatSet = new Set(floatingIndices);
-  const add = (p: Poly, layer: string, color: number) => {
-    L.push("0", "LWPOLYLINE", "8", layer, "62", String(color), "90", String(p.length), "70", "1");
-    for (const [x, y] of p) L.push("10", f(x), "20", f(totalH - y));
-  };
-  add(outer, "CONTOUR_EXTERIEUR", 7);
-  cuts.forEach((c, idx) => {
-    if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
-    else add(c, "DECOUPE_INTERIEURE", 1);
-  });
-  L.push("0", "ENDSEC", "0", "EOF");
-  return L.join("\n") + "\n";
-}
-
-export const polyToPath = (p: Poly) =>
-  "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
-
-export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
-<g fill="none" stroke-width="0.2">
-<path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
-<path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
-</g>
-</svg>`;
-  export type CustomAutoDesignId =
+export type CustomAutoDesignId =
   | "auto_royal_medaillons"
   | "auto_arche_treillis"
   | "auto_moucharabieh"
@@ -1093,7 +999,6 @@ export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc:
   { id: "auto_art_deco", label: "Éventails Art Déco", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
 ];
 
-/** Génère un motif dédié et sans déformation aux dimensions exactes (iw × ih) de l'ouvrage. */
 export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
   const w = Math.max(200, targetW);
@@ -1280,7 +1185,6 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
     return { polys, w, h };
   }
 
-  // "auto_parametrique_3d"
   const cols = Math.max(4, Math.round((w - 80) / 80));
   const rows = Math.max(3, Math.round((h - 80) / 80));
   const stepX = (w - 80) / cols;
@@ -1302,4 +1206,41 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
   }
   return { polys, w, h };
 }
+
+const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
+
+export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
+  const L: string[] = [
+    "0", "SECTION", "2", "HEADER",
+    "9", "$ACADVER", "1", "AC1015",
+    "9", "$INSUNITS", "70", "4",
+    "9", "$MEASUREMENT", "70", "1",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "ENTITIES",
+  ];
+  const floatSet = new Set(floatingIndices);
+  const add = (p: Poly, layer: string, color: number) => {
+    L.push("0", "LWPOLYLINE", "8", layer, "62", String(color), "90", String(p.length), "70", "1");
+    for (const [x, y] of p) L.push("10", f(x), "20", f(totalH - y));
+  };
+  add(outer, "CONTOUR_EXTERIEUR", 7);
+  cuts.forEach((c, idx) => {
+    if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
+    else add(c, "DECOUPE_INTERIEURE", 1);
+  });
+  L.push("0", "ENDSEC", "0", "EOF");
+  return L.join("\n") + "\n";
+}
+
+export const polyToPath = (p: Poly) =>
+  "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
+
+export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
+<g fill="none" stroke-width="0.2">
+<path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
+<path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
+</g>
+</svg>`;
 }
