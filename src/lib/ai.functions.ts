@@ -25,7 +25,7 @@ export const reproduceMotif = createServerFn({ method: "POST" })
     return { data: o.data, mimeType: mt };
   })
   .handler(async ({ data }) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env['GEMINI_API_KEY'];
     if (!apiKey) {
       return { error: "Clé GEMINI_API_KEY manquante dans les paramètres du projet." };
     }

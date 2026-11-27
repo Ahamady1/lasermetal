@@ -4,8 +4,8 @@ import { sheetStats, toDXF, computeLayout } from "./cad";
 describe("cad", () => {
   it("poids acier 1000x2000 ép. 2 mm = 2 m², 31.4 kg", () => {
     const s = sheetStats(1000, 2000, 2);
-    expect(s.area).toBeCloseTo(2);
-    expect(s.weight).toBeCloseTo(31.4);
+    expect(s.grossArea).toBeCloseTo(2);
+    expect(s.grossWeight).toBeCloseTo(31.4);
   });
   it("DXF en millimètres ($INSUNITS = 4)", () => {
     const d = toDXF([[0, 0], [10, 0], [10, 10]], [], 10);
