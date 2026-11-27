@@ -48,7 +48,7 @@ function pointInPoly(pt: Pt, poly: Poly): boolean {
 }
 
 export type LayoutOpts = {
-  w: number; h: number; margin: number; mode: "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
+  w: number; h: number; margin: number; mode: "cover" | "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
 };
 
 export type Layout = {
@@ -67,6 +67,48 @@ export type Layout = {
   cutoutAreaM2: number;
 };
 
+/** Découpe proprement un polygone fermé à l'intérieur du rectangle [xMin, yMin, xMax, yMax] (Sutherland-Hodgman). */
+function clipPolyToRect(poly: Poly, xMin: number, yMin: number, xMax: number, yMax: number): Poly {
+  let pts = poly;
+  const edges: { inside: (p: Pt) => boolean; intersect: (a: Pt, b: Pt) => Pt }[] = [
+    {
+      inside: (p) => p[0] >= xMin,
+      intersect: (a, b) => [xMin, a[1] + ((b[1] - a[1]) * (xMin - a[0])) / (b[0] - a[0] || 1e-9)],
+    },
+    {
+      inside: (p) => p[0] <= xMax,
+      intersect: (a, b) => [xMax, a[1] + ((b[1] - a[1]) * (xMax - a[0])) / (b[0] - a[0] || 1e-9)],
+    },
+    {
+      inside: (p) => p[1] >= yMin,
+      intersect: (a, b) => [a[0] + ((b[0] - a[0]) * (yMin - a[1])) / (b[1] - a[1] || 1e-9), yMin],
+    },
+    {
+      inside: (p) => p[1] <= yMax,
+      intersect: (a, b) => [a[0] + ((b[0] - a[0]) * (yMax - a[1])) / (b[1] - a[1] || 1e-9), yMax],
+    },
+  ];
+
+  for (const edge of edges) {
+    if (pts.length === 0) break;
+    const out: Poly = [];
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i]!;
+      const prev = pts[(i + pts.length - 1) % pts.length]!;
+      const currIn = edge.inside(curr);
+      const prevIn = edge.inside(prev);
+      if (currIn) {
+        if (!prevIn) out.push(edge.intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(edge.intersect(prev, curr));
+      }
+    }
+    pts = out;
+  }
+  return pts;
+}
+
 export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: LayoutOpts): Layout {
   const t = Math.tan((Math.max(0, Math.min(60, o.angleDeg)) * Math.PI) / 180);
   const rise = o.w * t;
@@ -77,7 +119,12 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   const cuts: Poly[] = [];
 
   if (srcW > 0 && srcH > 0 && iw > 0 && ih > 0) {
-    if (o.mode === "stretch") {
+    if (o.mode === "cover") {
+      // Remplit 100 % de la surface SANS DÉFORMATION (cercles parfaitement ronds) et recadre proprement aux bords
+      const s = Math.max(iw / srcW, ih / srcH);
+      scaleX = s;
+      scaleY = s;
+    } else if (o.mode === "stretch") {
       scaleX = iw / srcW;
       scaleY = ih / srcH;
     } else if (o.mode === "fit") {
@@ -96,13 +143,22 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
       scaleX = finalS;
       scaleY = finalS;
     }
+
     const tw = srcW * scaleX, th = srcH * scaleY;
     const ox = o.margin + (iw - tw * cols) / 2;
     const oy = o.margin + (ih - th * rows) / 2;
+    const xMin = o.margin, yMin = o.margin, xMax = o.w - o.margin, yMax = o.h - o.margin;
+
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         for (const p of polys) {
-          cuts.push(p.map(([x, y]) => shear([ox + c * tw + x * scaleX, oy + r * th + y * scaleY])));
+          let scaled: Poly = p.map(([x, y]) => [ox + c * tw + x * scaleX, oy + r * th + y * scaleY]);
+          if (o.mode === "cover") {
+            scaled = clipPolyToRect(scaled, xMin, yMin, xMax, yMax);
+          }
+          if (scaled.length >= 3 && polyArea(scaled) > 4) {
+            cuts.push(scaled.map(shear));
+          }
         }
       }
     }
@@ -148,8 +204,8 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     rows,
     totalH: o.h + rise,
     rise,
-    motifW: srcW * scaleX,
-    motifH: srcH * scaleY,
+    motifW: Math.min(iw, srcW * scaleX),
+    motifH: Math.min(ih, srcH * scaleY),
     cutLengthMeters: totalCutMm / 1000,
     cutoutAreaM2: totalCutAreaMm2 / 1e6,
   };
