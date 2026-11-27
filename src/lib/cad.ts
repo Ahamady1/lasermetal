@@ -988,15 +988,19 @@ export type CustomAutoDesignId =
   | "auto_moucharabieh"
   | "auto_savane_baobabs"
   | "auto_parametrique_3d"
-  | "auto_art_deco";
+  | "auto_art_deco"
+  | "auto_zellige_royal"
+  | "auto_claustra_organique";
 
 export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
-  { id: "auto_royal_medaillons", label: "Médaillons Royaux & Dentelle", desc: "3 rosaces verticales sur porte, 1 centrale sur carré, 3 horizontales sur imposte" },
-  { id: "auto_arche_treillis", label: "Arche Architecturale & Losanges", desc: "Coupole rayonnante en haut et grille de losanges adaptée à la largeur" },
-  { id: "auto_moucharabieh", label: "Moucharabieh Étoiles 8 Branches", desc: "Nombre de colonnes et lignes calculé selon W × H sans écrasement" },
-  { id: "auto_savane_baobabs", label: "Fresque Savane, Baobabs & Soleil", desc: "Paysage complet ajusté à la largeur et hauteur de l'ouvrage" },
-  { id: "auto_parametrique_3d", label: "Grille Paramétrique 3D", desc: "Alvéoles hexagonales modulées proportionnellement à la tôle" },
-  { id: "auto_art_deco", label: "Éventails Art Déco", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
+  { id: "auto_royal_medaillons", label: "★ Médaillons Royaux & Dentelle Double", desc: "Rosaces multi-couronnes + liseré périmétrique et treillis diamant" },
+  { id: "auto_zellige_royal", label: "★ Zellige Impérial & Étoiles Imbriquées", desc: "Pavage marocain haute précision recalibré sur W × H sans déformation" },
+  { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique proportionnelle" },
+  { id: "auto_savane_baobabs", label: "★ Fresque Savane, Baobabs & Soleil", desc: "Paysage panoramique complet ajusté à la largeur et hauteur" },
+  { id: "auto_claustra_organique", label: "★ Claustra Végétal & Nervures", desc: "Feuillage stylisé et tiges élancées adaptées à tout format" },
+  { id: "auto_moucharabieh", label: "Moucharabieh Étoiles 8 Branches", desc: "Grille orientale traditionnelle calculée selon W × H" },
+  { id: "auto_parametrique_3d", label: "Grille Paramétrique 3D Topographique", desc: "Alvéoles hexagonales modulées créant un effet de relief 3D" },
+  { id: "auto_art_deco", label: "Éventails Art Déco & Arcs", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
 ];
 
 export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
@@ -1017,17 +1021,17 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
         : [[cx, h * 0.2], [cx, h * 0.5], [cx, h * 0.8]];
 
     const maxR = isHorizontal
-      ? Math.min(w * 0.13, h * 0.38)
+      ? Math.min(w * 0.135, h * 0.39)
       : isSquare
-        ? minDim * 0.34
-        : Math.min(w * 0.32, h * 0.13);
+        ? minDim * 0.35
+        : Math.min(w * 0.33, h * 0.135);
 
     centers.forEach(([mx, my], mIdx) => {
-      const scale = !isHorizontal && !isSquare && mIdx === 1 ? 1.15 : 1;
-      const rings = [maxR * 0.32 * scale, maxR * 0.64 * scale, maxR * 0.96 * scale];
+      const scale = !isHorizontal && !isSquare && mIdx === 1 ? 1.16 : 1;
+      const rings = [maxR * 0.28 * scale, maxR * 0.56 * scale, maxR * 0.84 * scale, maxR * 1.04 * scale];
       rings.forEach((r, rIdx) => {
         const petals = (rIdx + 2) * 8;
-        const dr = maxR * 0.11 * scale;
+        const dr = maxR * 0.095 * scale;
         for (let i = 0; i < petals; i++) {
           const a0 = (i / petals) * Math.PI * 2 + 0.025;
           const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.025;
@@ -1041,17 +1045,17 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
       });
     });
 
-    const cols = Math.max(4, Math.round((w - 80) / 90));
-    const rows = Math.max(3, Math.round((h - 80) / 90));
-    const stepX = (w - 80) / cols;
-    const stepY = (h - 80) / rows;
-    const dSize = Math.min(stepX, stepY) * 0.34;
+    const cols = Math.max(5, Math.round((w - 70) / 82));
+    const rows = Math.max(4, Math.round((h - 70) / 82));
+    const stepX = (w - 70) / cols;
+    const stepY = (h - 70) / rows;
+    const dSize = Math.min(stepX, stepY) * 0.35;
     for (let col = 0; col < cols; col++) {
       for (let row = 0; row < rows; row++) {
-        const dx = 40 + stepX * (col + 0.5);
-        const dy = 40 + stepY * (row + 0.5);
+        const dx = 35 + stepX * (col + 0.5);
+        const dy = 35 + stepY * (row + 0.5);
         const nearMedallion = centers.some(([mx, my], idx) => {
-          const clearR = maxR * (!isHorizontal && !isSquare && idx === 1 ? 1.32 : 1.18);
+          const clearR = maxR * (!isHorizontal && !isSquare && idx === 1 ? 1.36 : 1.22);
           return Math.hypot(dx - mx, dy - my) < clearR;
         });
         if (nearMedallion) continue;
@@ -1061,35 +1065,94 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
     return { polys, w, h };
   }
 
+  if (type === "auto_zellige_royal") {
+    const cols = Math.max(2, Math.round((w - 80) / 170));
+    const rows = Math.max(2, Math.round((h - 80) / 170));
+    const stepX = (w - 80) / cols;
+    const stepY = (h - 80) / rows;
+    const arm = Math.min(stepX, stepY) * 0.38;
+    const wArm = arm * 0.34;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = 40 + stepX * (c + 0.5), y = 40 + stepY * (r + 0.5);
+        polys.push([
+          [x - wArm, y - arm], [x + wArm, y - arm], [x + wArm, y - wArm], [x + arm, y - wArm],
+          [x + arm, y + wArm], [x + wArm, y + wArm], [x + wArm, y + arm], [x - wArm, y + arm],
+          [x - wArm, y + wArm], [x - arm, y + wArm], [x - arm, y - wArm], [x - wArm, y - wArm],
+        ]);
+        if (r < rows - 1 && c < cols - 1) {
+          const mx = x + stepX / 2, my = y + stepY / 2;
+          const s1 = arm * 0.64, s2 = arm * 0.22;
+          polys.push([
+            [mx, my - s1], [mx + s2, my - s2], [mx + s1, my], [mx + s2, my + s2],
+            [mx, my + s1], [mx - s2, my + s2], [mx - s1, my], [mx - s2, my - s2],
+          ]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
   if (type === "auto_arche_treillis") {
     const archH = Math.min(h * 0.36, w * 0.45);
     const baseY = archH + 30;
     const rOut = Math.min(w * 0.44, archH * 0.92);
-    const rIn = rOut * 0.25;
-    const rays = Math.max(7, Math.round(w / 80));
-    for (let i = 0; i < rays; i++) {
-      const a0 = Math.PI - (i / rays) * Math.PI + 0.03;
-      const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.03;
-      polys.push([
-        [cx + Math.cos(a0) * rIn, baseY - Math.sin(a0) * rIn],
-        [cx + Math.cos(a0) * rOut, baseY - Math.sin(a0) * rOut],
-        [cx + Math.cos(a1) * rOut, baseY - Math.sin(a1) * rOut],
-        [cx + Math.cos(a1) * rIn, baseY - Math.sin(a1) * rIn],
-      ]);
+    const rMid = rOut * 0.56;
+    const rIn = rOut * 0.22;
+    const rays = Math.max(9, Math.round(w / 75));
+    for (const [ri, ro] of [[rIn, rMid * 0.92], [rMid, rOut]] as [number, number][]) {
+      for (let i = 0; i < rays; i++) {
+        const a0 = Math.PI - (i / rays) * Math.PI + 0.025;
+        const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.025;
+        polys.push([
+          [cx + Math.cos(a0) * ri, baseY - Math.sin(a0) * ri],
+          [cx + Math.cos(a0) * ro, baseY - Math.sin(a0) * ro],
+          [cx + Math.cos(a1) * ro, baseY - Math.sin(a1) * ro],
+          [cx + Math.cos(a1) * ri, baseY - Math.sin(a1) * ri],
+        ]);
+      }
     }
-    const startY = baseY + 60;
-    const availH = h - startY - 40;
-    if (availH > 70) {
-      const cols = Math.max(3, Math.round((w - 80) / 160));
-      const rows = Math.max(1, Math.round(availH / 145));
-      const stepX = (w - 80) / cols;
+    const startY = baseY + 55;
+    const availH = h - startY - 35;
+    if (availH > 65) {
+      const cols = Math.max(4, Math.round((w - 70) / 140));
+      const rows = Math.max(1, Math.round(availH / 130));
+      const stepX = (w - 70) / cols;
       const stepY = availH / rows;
       const rx = stepX * 0.36, ry = stepY * 0.36;
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
-          const x = 40 + stepX * (c + 0.5);
+          const x = 35 + stepX * (c + 0.5);
           const y = startY + stepY * (r + 0.5);
           polys.push([[x, y - ry], [x + rx, y], [x, y + ry], [x - rx, y]]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_claustra_organique") {
+    const cols = Math.max(2, Math.round((w - 80) / 280));
+    const rows = Math.max(2, Math.round((h - 80) / 360));
+    const cellW = (w - 80) / cols;
+    const cellH = (h - 80) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const lx0 = 40 + cellW * (c + 0.5);
+        const ly0 = 40 + cellH * (r + 0.5);
+        const rx = cellW * 0.38;
+        const ry = cellH * 0.41;
+        const rot = ((r + c) % 2 === 0 ? -1 : 1) * 0.32;
+        const cos = Math.cos(rot), sin = Math.sin(rot);
+        for (const side of [-1, 1]) {
+          const half: Poly = [];
+          for (let i = 0; i <= 14; i++) {
+            const t = (i / 14) * Math.PI;
+            const px = side * (10 + Math.sin(t) * (rx - 10));
+            const py = -Math.cos(t) * ry;
+            half.push([lx0 + px * cos - py * sin, ly0 + px * sin + py * cos]);
+          }
+          polys.push(half);
         }
       }
     }
