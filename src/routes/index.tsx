@@ -20,9 +20,11 @@ import {
   type Pt,
 } from "@/lib/cad";
 
-// --- CODES D'ACCÈS CONFIGURABLES ---
-const PLATFORM_ACCESS_CODES = ["AHT2026", "LASERPRO", "ADMIN99"];
-const EXPORT_ACCESS_CODES = ["DXF2026", "EXPORT11", "AHTMASTER"];
+import { verifyExportCode, verifyPlatformCode } from "@/lib/access.functions";
+
+function escapeHtml(v: string) {
+  return v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -152,10 +154,14 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 
 function App() {
   // --- ÉTATS DE SÉCURITÉ / CODES D'ACCÈS ---
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return sessionStorage.getItem("lasermetal_unlocked") === "1";
-  });
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  useEffect(() => {
+    const saved = sessionStorage.getItem("lasermetal_code");
+    if (!saved) return;
+    verifyPlatformCode({ data: { code: saved } })
+      .then((r) => { if (r.ok) setIsUnlocked(true); else sessionStorage.removeItem("lasermetal_code"); })
+      .catch(() => {});
+  }, []);
   const [loginCode, setLoginCode] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -224,11 +230,12 @@ function App() {
   const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
 
-  function handlePlatformLogin(e: React.FormEvent) {
+  async function handlePlatformLogin(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = loginCode.trim().toUpperCase();
-    if (PLATFORM_ACCESS_CODES.includes(cleaned)) {
-      sessionStorage.setItem("lasermetal_unlocked", "1");
+    const r = await verifyPlatformCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
+    if (r.ok) {
+      sessionStorage.setItem("lasermetal_code", cleaned);
       setIsUnlocked(true);
       setLoginError(null);
       setLoginCode("");
@@ -238,7 +245,7 @@ function App() {
   }
 
   function handlePlatformLogout() {
-    sessionStorage.removeItem("lasermetal_unlocked");
+    sessionStorage.removeItem("lasermetal_code");
     setIsUnlocked(false);
     setLoginCode("");
   }
@@ -250,10 +257,11 @@ function App() {
     setPendingExport(type);
   }
 
-  function confirmProtectedExport(e: React.FormEvent) {
+  async function confirmProtectedExport(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = exportCodeInput.trim().toUpperCase();
-    if (!EXPORT_ACCESS_CODES.includes(cleaned)) {
+    const r = await verifyExportCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
+    if (!r.ok) {
       setExportCodeError("Code de téléchargement incorrect.");
       return;
     }
@@ -410,7 +418,7 @@ function App() {
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
-<title>Devis ${ref} — ${workshopName}</title>
+<title>Devis ${ref} — ${escapeHtml(workshopName)}</title>
 <style>
   * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
   body { margin: 0; padding: 28px; color: #0f172a; background: #fff; }
@@ -435,7 +443,7 @@ function App() {
 <body>
   <div class="top">
     <div>
-      <div class="brand">${workshopName}</div>
+      <div class="brand">${escapeHtml(workshopName)}</div>
       <div class="sub">Découpe Laser Fibre & Plasma CNC · Ferronnerie d'Art & Tôlerie Sur Mesure</div>
     </div>
     <div class="meta">
@@ -448,7 +456,7 @@ function App() {
   <div class="grid">
     <div class="box">
       <h3>Client / Chantier</h3>
-      <strong>${clientName.trim() || "Client Particulier / Professionnel"}</strong><br/>
+      <strong>${escapeHtml(clientName.trim() || "Client Particulier / Professionnel")}</strong><br/>
       Ouvrage : ${PRESETS.find((p) => p.id === preset)?.label || "Sur mesure"}
     </div>
     <div class="box">
