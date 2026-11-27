@@ -187,6 +187,8 @@ function App() {
 
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
+  const [workshopName, setWorkshopName] = useState("AHT DESIGN — Atelier Tôlerie & CNC");
+  const [clientName, setClientName] = useState("");
 
   const [previewZoom, setPreviewZoom] = useState(1);
   const [highlightFragile, setHighlightFragile] = useState(true);
@@ -326,6 +328,124 @@ function App() {
     if (p) { setW(p.w); setH(p.h); }
   }
 
+  function openQuotePDF() {
+    if (!trace) return;
+    const finishLabels: Record<typeof metalFinish, string> = {
+      steel: "Acier brut laminé",
+      black: "Noir thermolaqué RAL 9005",
+      corten: "Acier Corten patiné",
+      gold: "Finition Dorée / Laiton",
+      inox: "Acier Inoxydable brossé",
+    };
+    const svgPlan = toSVG(layout.outer, layout.cuts, w, layout.totalH)
+      .replace(/width="[^"]*"/, 'width="100%"')
+      .replace(/height="[^"]*"/, 'height="340"');
+    const today = new Date().toLocaleDateString("fr-FR");
+    const ref = `DEV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const html = `<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<title>Devis ${ref} — ${workshopName}</title>
+<style>
+  * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
+  body { margin: 0; padding: 28px; color: #0f172a; background: #fff; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #f97316; padding-bottom: 14px; margin-bottom: 18px; }
+  .brand { font-size: 20px; font-weight: 900; color: #0f172a; }
+  .sub { font-size: 12px; color: #475569; margin-top: 3px; }
+  .meta { text-align: right; font-size: 12px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
+  .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 12px; }
+  .box h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: #f97316; letter-spacing: 0.05em; }
+  .plan { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; text-align: center; background: #f8fafc; margin-bottom: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 18px; }
+  th { background: #0f172a; color: #fff; text-align: left; padding: 8px 10px; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 8px 10px; }
+  .right { text-align: right; }
+  .total { background: #fff7ed; font-weight: 900; font-size: 14px; color: #ea580c; }
+  .foot { display: flex; justify-content: space-between; margin-top: 28px; font-size: 11px; color: #64748b; }
+  .sign { border-top: 1px solid #94a3b8; width: 200px; padding-top: 6px; text-align: center; }
+  @media print { body { padding: 12px; } }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <div class="brand">${workshopName}</div>
+      <div class="sub">Découpe Laser Fibre & Plasma CNC · Ferronnerie d'Art & Tôlerie Sur Mesure</div>
+    </div>
+    <div class="meta">
+      <strong>FICHE TECHNIQUE & DEVIS</strong><br/>
+      Réf : ${ref}<br/>
+      Date : ${today}
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <h3>Client / Chantier</h3>
+      <strong>${clientName.trim() || "Client Particulier / Professionnel"}</strong><br/>
+      Ouvrage : ${PRESETS.find((p) => p.id === preset)?.label || "Sur mesure"}
+    </div>
+    <div class="box">
+      <h3>Spécifications Tôlerie</h3>
+      Dimensions : <strong>${w} × ${h} mm</strong> (Cadre soudure : ${margin} mm)<br/>
+      Épaisseur : <strong>${thick} mm</strong> · Finition : <strong>${finishLabels[metalFinish]}</strong>
+    </div>
+  </div>
+
+  <div class="plan">
+    ${svgPlan}
+    <div style="font-size:11px;color:#475569;margin-top:6px;">
+      Plan coté 1:1 · Contours intérieurs : ${layout.cuts.length} · Surface ajourée : ${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Désignation</th>
+        <th class="right">Quantité / Mesure</th>
+        <th class="right">Tarif Unitaire</th>
+        <th class="right">Montant (FCFA)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Tôle acier épaisseur ${thick} mm (Poids net découpé : ${stats.netWeight.toFixed(1)} kg)</td>
+        <td class="right">${stats.grossWeight.toFixed(1)} kg (brut)</td>
+        <td class="right">${steelPricePerKg.toLocaleString("fr-FR")} FCFA/kg</td>
+        <td class="right">${estimatedSteelCost.toLocaleString("fr-FR")} FCFA</td>
+      </tr>
+      <tr>
+        <td>Découpe laser / plasma haute précision (${layout.cuts.length} contours)</td>
+        <td class="right">${layout.cutLengthMeters.toFixed(2)} m</td>
+        <td class="right">${cutPricePerMeter.toLocaleString("fr-FR")} FCFA/m</td>
+        <td class="right">${estimatedCutCost.toLocaleString("fr-FR")} FCFA</td>
+      </tr>
+      <tr class="total">
+        <td colspan="3">TOTAL ESTIMÉ HORS POSE</td>
+        <td class="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="foot">
+    <div>Document généré via LaserMetal Pro CAO/FAO · Validité du devis : 15 jours.</div>
+    <div class="sign">Signature & Cachet Atelier</div>
+  </div>
+  <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank");
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+    }
+  }
+
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
@@ -346,7 +466,10 @@ function App() {
             <p className="hidden font-mono text-[11px] text-muted-foreground sm:block">Studio CAO / FAO · Découpe Laser Fibre & Plasma</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn-ghost" disabled={!trace} onClick={openQuotePDF}>
+            Devis PDF
+          </button>
           <button className="btn-ghost" disabled={!trace} onClick={() => download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml")}>
             Export SVG
           </button>
@@ -357,7 +480,7 @@ function App() {
       </header>
 
       <div className="grid flex-1 lg:grid-cols-[400px_1fr]">
-        <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-57px)]">
+        <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-61px)]">
           <section className="panel">
             <div className="step"><span className="step-n">1</span>Source & Préparation du Motif</div>
 
@@ -573,7 +696,17 @@ function App() {
             </dl>
 
             <div className="mt-3 rounded bg-secondary/70 p-2.5 text-xs space-y-2">
-              <div className="font-semibold text-foreground">Estimation Atelier (FCFA)</div>
+              <div className="font-semibold text-foreground">Estimation Atelier & Devis (FCFA)</div>
+              <div className="grid grid-cols-1 gap-2">
+                <div>
+                  <span className="label">Atelier / En-tête devis</span>
+                  <input className="field py-1" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
+                </div>
+                <div>
+                  <span className="label">Nom du client (optionnel)</span>
+                  <input className="field py-1" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <span className="label">Acier (FCFA/kg)</span>
@@ -588,6 +721,9 @@ function App() {
                 <span className="text-muted-foreground">Total estimé :</span>
                 <span className="text-sm font-bold text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
               </div>
+              <button className="btn-ghost w-full text-xs" disabled={!trace} onClick={openQuotePDF}>
+                Imprimer / Exporter Devis PDF
+              </button>
             </div>
           </section>
         </aside>
