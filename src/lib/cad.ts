@@ -288,22 +288,47 @@ export type LibraryMotifId =
   | "art_deco"
   | "vagues"
   | "nid_abeille"
-  | "medaillon_porte";
+  | "medaillon_porte"
+  | "sahel_bogolan"
+  | "alhambra_imperial"
+  | "baobab_sacre"
+  | "dune_cinetique"
+  | "astrolabe"
+  | "mandala_lotus"
+  | "kora_harmonie"
+  | "zellige_labyrinthe"
+  | "bambou_zen"
+  | "vortex_fibonacci";
 
 export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: string; desc: string }[] = [
+  // Portes & Portails
   { id: "medaillon_porte", label: "Médaillon Central & Treillis (Porte)", category: "Portes & Portails", desc: "Rosace centrale entourée d'un maillage diamant" },
+  { id: "sahel_bogolan", label: "Sahel Royal — Bogolan & Cauris", category: "Portes & Portails", desc: "Design exclusif afro-contemporain chevrons et cauris" },
+  { id: "alhambra_imperial", label: "Alhambra Impérial — Double Coupole", category: "Portes & Portails", desc: "Double arche brisée, rosace et colonnes ajourées" },
+  { id: "baobab_sacre", label: "Baobab Sacré & Soleil Levant", category: "Portes & Portails", desc: "Tronc puissant, ramures et rayons solaires" },
+  { id: "dune_cinetique", label: "Dune & Mirage — Rubans Optiques 3D", category: "Portes & Portails", desc: "Lames ondulantes créant un relief visuel" },
   { id: "arche", label: "Portail Arche Mauresque & Losanges", category: "Portes & Portails", desc: "Coupole ajourée et grille géométrique" },
   { id: "palmier", label: "Palmier Tropical & Rayons", category: "Portes & Portails", desc: "Grand panneau vertical avec palmes rayonnantes" },
   { id: "feuillage", label: "Feuillage Moderne / Claustra", category: "Portes & Portails", desc: "Feuilles stylisées avec nervures ajourées" },
   { id: "art_deco", label: "Art Déco Éventails & Arcs", category: "Portes & Portails", desc: "Éventails géométriques superposés" },
+
+  // Médaillons & Rosaces
+  { id: "astrolabe", label: "Constellation Astrolabe Céleste", category: "Médaillons & Rosaces", desc: "Cadran astronomique multi-anneaux et boussole" },
+  { id: "mandala_lotus", label: "Mandala Lotus Sacré 16 Pétales", category: "Médaillons & Rosaces", desc: "Rosace florale complexe à 4 couronnes" },
+  { id: "kora_harmonie", label: "Kora & Harmonie — Ondes Musicales", category: "Médaillons & Rosaces", desc: "Cordes rayonnantes et arcs vibratoires" },
   { id: "arbre_vie", label: "Arbre de Vie Circulaire", category: "Médaillons & Rosaces", desc: "Branches et racines reliées au cadre" },
   { id: "rosette", label: "Rosace Solaire 3 Couronnes", category: "Médaillons & Rosaces", desc: "Étoile rayonnante symétrique" },
+
+  // Grilles & Garde-corps
+  { id: "zellige_labyrinthe", label: "Labyrinthe Zellige & Croix Berbères", category: "Grilles & Garde-corps", desc: "Pavage géométrique haute densité" },
+  { id: "bambou_zen", label: "Bambou Zen & Tiges Entrecroisées", category: "Grilles & Garde-corps", desc: "Cannes segmentées et feuillage léger" },
+  { id: "vortex_fibonacci", label: "Vortex Géométrique / Spirale", category: "Grilles & Garde-corps", desc: "Tourbillon de facettes triangulaires" },
   { id: "moucharabieh", label: "Moucharabieh Étoiles 8 Branches", category: "Grilles & Garde-corps", desc: "Grille orientale traditionnelle" },
   { id: "vagues", label: "Ondes & Vagues Dynamiques", category: "Grilles & Garde-corps", desc: "Idéal balcon et garde-corps" },
   { id: "nid_abeille", label: "Alvéoles Nid d'Abeille", category: "Grilles & Garde-corps", desc: "Hexagones dégradés modernes" },
 ];
 
-/** Bibliothèque de 10 modèles complets et rigides prêts pour la découpe laser/plasma. */
+/** Bibliothèque de 20 modèles complets et rigides prêts pour la découpe laser/plasma. */
 export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
 
@@ -519,37 +544,318 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     return { polys, w, h };
   }
 
-  // "medaillon_porte" : Médaillon Central + Treillis Diamant haut et bas
-  const w = 900, h = 2100, cx = 450, cy = 1050;
-  [130, 250].forEach((r, idx) => {
-    const petals = (idx + 1) * 10;
-    for (let i = 0; i < petals; i++) {
-      const a0 = (i / petals) * Math.PI * 2;
-      const a1 = ((i + 0.72) / petals) * Math.PI * 2;
-      const am = (a0 + a1) / 2;
+  if (type === "medaillon_porte") {
+    const w = 900, h = 2100, cx = 450, cy = 1050;
+    [130, 250].forEach((r, idx) => {
+      const petals = (idx + 1) * 10;
+      for (let i = 0; i < petals; i++) {
+        const a0 = (i / petals) * Math.PI * 2;
+        const a1 = ((i + 0.72) / petals) * Math.PI * 2;
+        const am = (a0 + a1) / 2;
+        polys.push([
+          [cx + Math.cos(a0) * (r - 40), cy + Math.sin(a0) * (r - 40)],
+          [cx + Math.cos(am) * (r + 45), cy + Math.sin(am) * (r + 45)],
+          [cx + Math.cos(a1) * (r - 40), cy + Math.sin(a1) * (r - 40)],
+        ]);
+      }
+    });
+    for (let col = 0; col < 5; col++) {
+      for (let row = 0; row < 12; row++) {
+        const dx = 110 + col * 170;
+        const dy = 135 + row * 166;
+        if (Math.hypot(dx - cx, dy - cy) < 355) continue;
+        polys.push([
+          [dx, dy - 56],
+          [dx + 60, dy],
+          [dx, dy + 56],
+          [dx - 60, dy],
+        ]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  // --- 10 NOUVEAUX MODÈLES EXCLUSIFS ---
+
+  if (type === "sahel_bogolan") {
+    const w = 900, h = 2100, cx = 450;
+    // Colonnes latérales de chevrons Bogolan (gauche et droite)
+    for (let row = 0; row < 14; row++) {
+      const y = 110 + row * 138;
+      // Chevron gauche
+      polys.push([[70, y], [180, y - 42], [180, y + 10], [70, y + 52]]);
+      // Chevron droit
+      polys.push([[830, y], [720, y - 42], [720, y + 10], [830, y + 52]]);
+      // Motif central alterné : losange double + cauris
+      if (row % 2 === 0) {
+        polys.push([[cx, y - 48], [cx + 150, y], [cx + 75, y + 24], [cx, y - 12], [cx - 75, y + 24], [cx - 150, y]]);
+        polys.push([[cx, y + 14], [cx + 65, y + 48], [cx, y + 82], [cx - 65, y + 48]]);
+      } else {
+        // Deux cauris symétriques séparés par un pont central
+        polys.push([[cx - 140, y + 15], [cx - 80, y - 22], [cx - 22, y + 15], [cx - 80, y + 52]]);
+        polys.push([[cx + 22, y + 15], [cx + 80, y - 22], [cx + 140, y + 15], [cx + 80, y + 52]]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "alhambra_imperial") {
+    const w = 900, h = 2100, cx = 450;
+    // Double arc supérieur (couronne extérieure + intérieure)
+    for (const [rIn, rOut, count] of [[240, 355, 13], [110, 210, 9]] as [number, number, number][]) {
+      for (let i = 0; i < count; i++) {
+        const a0 = Math.PI - (i / count) * Math.PI + 0.025;
+        const a1 = Math.PI - ((i + 1) / count) * Math.PI - 0.025;
+        const baseY = 420;
+        polys.push([
+          [cx + Math.cos(a0) * rIn, baseY - Math.sin(a0) * rIn],
+          [cx + Math.cos(a0) * rOut, baseY - Math.sin(a0) * rOut],
+          [cx + Math.cos(a1) * rOut, baseY - Math.sin(a1) * rOut],
+          [cx + Math.cos(a1) * rIn, baseY - Math.sin(a1) * rIn],
+        ]);
+      }
+    }
+    // Corps central : 3 colonnes d'entrelacs géométriques (losanges + sabliers)
+    for (let row = 0; row < 9; row++) {
+      const y = 540 + row * 165;
+      for (const x of [170, 450, 730]) {
+        polys.push([[x, y - 62], [x + 85, y], [x, y + 62], [x - 85, y]]);
+      }
+      for (const x of [310, 590]) {
+        polys.push([[x - 38, y - 55], [x + 38, y - 55], [x, y], [x + 38, y + 55], [x - 38, y + 55], [x, y]]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "baobab_sacre") {
+    const w = 900, h = 2100, cx = 450;
+    // Rayons solaires derrière la canopée (en haut)
+    for (let i = 0; i < 11; i++) {
+      const a0 = Math.PI * 1.05 + (i / 11) * Math.PI * 0.9 + 0.02;
+      const a1 = Math.PI * 1.05 + ((i + 1) / 11) * Math.PI * 0.9 - 0.02;
+      const sy = 560;
       polys.push([
-        [cx + Math.cos(a0) * (r - 40), cy + Math.sin(a0) * (r - 40)],
-        [cx + Math.cos(am) * (r + 45), cy + Math.sin(am) * (r + 45)],
-        [cx + Math.cos(a1) * (r - 40), cy + Math.sin(a1) * (r - 40)],
+        [cx + Math.cos(a0) * 230, sy + Math.sin(a0) * 230],
+        [cx + Math.cos(a0) * 390, sy + Math.sin(a0) * 390],
+        [cx + Math.cos(a1) * 390, sy + Math.sin(a1) * 390],
+        [cx + Math.cos(a1) * 230, sy + Math.sin(a1) * 230],
       ]);
     }
-  });
-  for (let col = 0; col < 5; col++) {
-    for (let row = 0; row < 12; row++) {
-      const dx = 110 + col * 170;
-      const dy = 135 + row * 166;
-      if (Math.hypot(dx - cx, dy - cy) < 355) continue;
+    // Feuillage en nuages ajourés (2 rangées courbes)
+    for (let i = -3; i <= 3; i++) {
+      const lx = cx + i * 105;
+      const ly = 560 + Math.abs(i) * 24;
+      polys.push([[lx - 38, ly], [lx, ly - 52], [lx + 38, ly], [lx, ly + 42]]);
+    }
+    for (let i = -2; i <= 2; i++) {
+      const lx = cx + i * 115;
+      const ly = 685 + Math.abs(i) * 18;
+      polys.push([[lx - 34, ly], [lx, ly - 44], [lx + 34, ly], [lx, ly + 36]]);
+    }
+    // Ajours latéraux entourant le tronc massif du Baobab (gauche et droite)
+    for (let row = 0; row < 6; row++) {
+      const y = 830 + row * 175;
+      const trunkW = 115 + (row === 0 || row === 5 ? 45 : 0);
+      polys.push([[80, y], [cx - trunkW, y - 25], [cx - trunkW, y + 115], [80, y + 135]]);
+      polys.push([[cx + trunkW, y - 25], [820, y], [820, y + 135], [cx + trunkW, y + 115]]);
+    }
+    // Racines inférieures ajourées
+    for (let i = -2; i <= 2; i++) {
+      const rx = cx + i * 120;
+      polys.push([[rx - 36, 1960], [rx, 1885], [rx + 36, 1960]]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "dune_cinetique") {
+    const w = 900, h = 2100;
+    const cols = 7;
+    const colStep = (w - 140) / cols;
+    for (let c = 0; c < cols; c++) {
+      const baseX = 70 + c * colStep + colStep / 2;
+      const leftPts: Poly = [];
+      const rightPts: Poly = [];
+      const steps = 42;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const y = 80 + t * (h - 160);
+        const wave = Math.sin(t * Math.PI * 4 + c * 0.75) * 34;
+        const halfThick = 14 + Math.sin(t * Math.PI * 2 + c) * 10;
+        leftPts.push([baseX + wave - halfThick, y]);
+        rightPts.unshift([baseX + wave + halfThick, y]);
+      }
+      polys.push([...leftPts, ...rightPts]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "astrolabe") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    // 3 anneaux gradués segmentés (avec ponts cardinaux)
+    for (const [rIn, rOut, segs] of [[110, 165, 8], [210, 285, 12], [330, 415, 16]] as [number, number, number][]) {
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2 + 0.045;
+        const a1 = ((i + 1) / segs) * Math.PI * 2 - 0.045;
+        polys.push([
+          [cx + Math.cos(a0) * rIn, cy + Math.sin(a0) * rIn],
+          [cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut],
+          [cx + Math.cos(a1) * rOut, cy + Math.sin(a1) * rOut],
+          [cx + Math.cos(a1) * rIn, cy + Math.sin(a1) * rIn],
+        ]);
+      }
+    }
+    // Étoile boussole centrale à 8 pointes
+    const compass: Poly = [];
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const r = k % 4 === 0 ? 85 : k % 2 === 0 ? 62 : 24;
+      compass.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    polys.push(compass);
+    return { polys, w, h };
+  }
+
+  if (type === "mandala_lotus") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    const layers = [
+      { r0: 55, r1: 135, n: 8, offset: 0 },
+      { r0: 145, r1: 235, n: 16, offset: Math.PI / 16 },
+      { r0: 245, r1: 340, n: 16, offset: 0 },
+      { r0: 350, r1: 430, n: 24, offset: Math.PI / 24 },
+    ];
+    for (const ly of layers) {
+      for (let i = 0; i < ly.n; i++) {
+        const a0 = ly.offset + (i / ly.n) * Math.PI * 2 + 0.025;
+        const a1 = ly.offset + ((i + 1) / ly.n) * Math.PI * 2 - 0.025;
+        const am = (a0 + a1) / 2;
+        polys.push([
+          [cx + Math.cos(am) * ly.r0, cy + Math.sin(am) * ly.r0],
+          [cx + Math.cos(a0) * ((ly.r0 + ly.r1) * 0.55), cy + Math.sin(a0) * ((ly.r0 + ly.r1) * 0.55)],
+          [cx + Math.cos(am) * ly.r1, cy + Math.sin(am) * ly.r1],
+          [cx + Math.cos(a1) * ((ly.r0 + ly.r1) * 0.55), cy + Math.sin(a1) * ((ly.r0 + ly.r1) * 0.55)],
+        ]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "kora_harmonie") {
+    const w = 1000, h = 1000, cx = 500, cy = 500;
+    // Cordes verticales ajourées dans le cercle central
+    for (let i = -4; i <= 4; i++) {
+      const x = cx + i * 38;
+      const halfH = Math.sqrt(Math.max(0, 210 * 210 - (i * 38) * (i * 38)));
+      if (halfH > 35) {
+        polys.push([
+          [x - 10, cy - halfH],
+          [x + 10, cy - halfH],
+          [x + 10, cy + halfH],
+          [x - 10, cy + halfH],
+        ]);
+      }
+    }
+    // Ondes acoustiques concentriques à gauche et à droite
+    for (const r of [265, 335, 405]) {
+      for (const side of [-1, 1]) {
+        const arc: Poly = [];
+        const startA = side === 1 ? -Math.PI * 0.38 : Math.PI * 0.62;
+        const endA = side === 1 ? Math.PI * 0.38 : Math.PI * 1.38;
+        for (let i = 0; i <= 18; i++) {
+          const a = startA + (i / 18) * (endA - startA);
+          arc.push([cx + Math.cos(a) * (r + 22), cy + Math.sin(a) * (r + 22)]);
+        }
+        for (let i = 18; i >= 0; i--) {
+          const a = startA + (i / 18) * (endA - startA);
+          arc.push([cx + Math.cos(a) * (r - 22), cy + Math.sin(a) * (r - 22)]);
+        }
+        polys.push(arc);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "zellige_labyrinthe") {
+    const w = 1000, h = 1000;
+    const step = 180;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const cx = 140 + c * step;
+        const cy = 140 + r * step;
+        // Croix zellige à 12 sommets
+        const arm = 66, wArm = 24;
+        polys.push([
+          [cx - wArm, cy - arm], [cx + wArm, cy - arm],
+          [cx + wArm, cy - wArm], [cx + arm, cy - wArm],
+          [cx + arm, cy + wArm], [cx + wArm, cy + wArm],
+          [cx + wArm, cy + arm], [cx - wArm, cy + arm],
+          [cx - wArm, cy + wArm], [cx - arm, cy + wArm],
+          [cx - arm, cy - wArm], [cx - wArm, cy - wArm],
+        ]);
+        // Étoile intercalaire entre les croix
+        if (r < 4 && c < 4) {
+          const mx = cx + step / 2, my = cy + step / 2;
+          polys.push([
+            [mx, my - 42], [mx + 14, my - 14], [mx + 42, my], [mx + 14, my + 14],
+            [mx, my + 42], [mx - 14, my + 14], [mx - 42, my], [mx - 14, my - 14],
+          ]);
+        }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "bambou_zen") {
+    const w = 1000, h = 1000;
+    const stalks = [140, 310, 500, 690, 860];
+    stalks.forEach((sx, idx) => {
+      const tilt = (idx % 2 === 0 ? 1 : -1) * 18;
+      const segs = 4;
+      for (let s = 0; s < segs; s++) {
+        const y0 = 65 + s * 225;
+        const y1 = y0 + 195;
+        const x0 = sx + (s - 1.5) * tilt;
+        const x1 = sx + (s - 0.5) * tilt;
+        polys.push([
+          [x0 - 16, y0],
+          [x0 + 16, y0],
+          [x1 + 16, y1],
+          [x1 - 16, y1],
+        ]);
+        // Feuille fine sortant du nœud
+        const dir = (s + idx) % 2 === 0 ? 1 : -1;
+        polys.push([
+          [x1 + dir * 24, y1],
+          [x1 + dir * 75, y1 - 32],
+          [x1 + dir * 115, y1 - 18],
+          [x1 + dir * 65, y1 + 10],
+        ]);
+      }
+    });
+    return { polys, w, h };
+  }
+
+  // "vortex_fibonacci" : Spirale de facettes triangulaires convergeant vers le centre
+  const w = 1000, h = 1000, cx = 500, cy = 500;
+  const rings = 6;
+  const sectors = 16;
+  for (let rIdx = 0; rIdx < rings; rIdx++) {
+    const r0 = 75 + rIdx * 62;
+    const r1 = r0 + 44;
+    const twist = rIdx * 0.22;
+    for (let s = 0; s < sectors; s++) {
+      const a0 = twist + (s / sectors) * Math.PI * 2 + 0.03;
+      const a1 = twist + ((s + 1) / sectors) * Math.PI * 2 - 0.03;
+      const aNext = a1 + 0.18;
       polys.push([
-        [dx, dy - 56],
-        [dx + 60, dy],
-        [dx, dy + 56],
-        [dx - 60, dy],
+        [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0],
+        [cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0],
+        [cx + Math.cos(aNext) * r1, cy + Math.sin(aNext) * r1],
       ]);
     }
   }
   return { polys, w, h };
 }
-
 const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
 export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
