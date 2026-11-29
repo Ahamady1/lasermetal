@@ -29,7 +29,7 @@ function escapeHtml(v: string) {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "LaserMetal Pro — CAO découpe laser & plasma" },
+      { title: "LaserMetal Pro — Studio CAO / FAO Découpe Laser & Plasma" },
       { name: "description", content: "Redressez la perspective, vérifiez la rigidité, dimensionnez en mm et exportez en DXF 1:1." },
     ],
   }),
@@ -153,7 +153,7 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
 }
 
 function App() {
-  // --- ÉTATS DE SÉCURITÉ / CODES D'ACCÈS ---
+  // --- SÉCURITÉ & CODES D'ACCÈS ---
   const [isUnlocked, setIsUnlocked] = useState(false);
   useEffect(() => {
     const saved = sessionStorage.getItem("lasermetal_code");
@@ -171,9 +171,13 @@ function App() {
   const [rememberExportSession, setRememberExportSession] = useState(true);
   const [verifiedExportCode, setVerifiedExportCode] = useState<string | null>(null);
 
-  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("image");
+  // --- NAVIGATION DU STUDIO ---
+  const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
+  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("custom");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
+  const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
 
+  // --- ÉTATS IMAGE / VECTORISATION ---
   const [source, setSource] = useState<string | null>(null);
   const [rectified, setRectified] = useState<string | null>(null);
   const [bwPreview, setBwPreview] = useState<string | null>(null);
@@ -194,12 +198,13 @@ function App() {
 
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
+  // --- ÉTATS TÔLERIE & MACHINE ---
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
   const [angle, setAngle] = useState(0);
   const [margin, setMargin] = useState(30);
-  const [mode, setMode] = useState<"stretch" | "fit" | "tile">("stretch");
+  const [mode, setMode] = useState<"stretch" | "fit" | "tile">("fit");
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
   const [machineType, setMachineType] = useState<"laser" | "plasma">("laser");
@@ -211,7 +216,6 @@ function App() {
     setTrace(generateCustomSizedMotif(activeCustomId, iw, ih));
   }, [activeCustomId, w, h, margin]);
 
-  // Aperçu en temps réel du binarisation Noir & Blanc (avant vectorisation)
   useEffect(() => {
     const src = rectified ?? source;
     if (!src || sourceTab !== "image") {
@@ -252,7 +256,6 @@ function App() {
         const l = 0.299 * id.data[i]! + 0.587 * id.data[i + 1]! + 0.114 * id.data[i + 2]!;
         let isDark = l < threshold;
         if (invert) isDark = !isDark;
-        // Noir = ajour (découpé), Gris métal = tôle conservée
         id.data[i] = isDark ? 15 : 203;
         id.data[i + 1] = isDark ? 23 : 213;
         id.data[i + 2] = isDark ? 42 : 225;
@@ -264,6 +267,7 @@ function App() {
     return () => { cancelled = true; };
   }, [source, rectified, threshold, invert, symH, symV, sourceTab]);
 
+  // --- DEVIS & APERÇU ---
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
   const [workshopName, setWorkshopName] = useState("AHT DESIGN — Atelier Tôlerie & CNC");
@@ -352,6 +356,7 @@ function App() {
   async function onFile(f?: File) {
     if (!f) return;
     setActiveCustomId(null);
+    setActiveLibraryId(null);
     setErr(null); setTrace(null); setRectified(null);
     setCorners([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
     const res = await fileToDataUrl(f);
@@ -381,6 +386,7 @@ function App() {
     const src = rectified ?? source;
     if (!src) return;
     setActiveCustomId(null);
+    setActiveLibraryId(null);
     setBusy("Vectorisation haute précision…"); setErr(null);
     try {
       const img = await loadImage(src);
@@ -439,6 +445,7 @@ function App() {
 
   function applyStencilText() {
     setActiveCustomId(null);
+    setActiveLibraryId(null);
     setErr(null);
     const res = generateStencilTextPolys(stencilText, stencilBridge);
     if (res.polys.length === 0) {
@@ -450,12 +457,14 @@ function App() {
 
   function applyLibraryMotif(type: LibraryMotifId) {
     setActiveCustomId(null);
+    setActiveLibraryId(type);
     setErr(null);
     setTrace(generateLibraryMotif(type));
   }
 
   function applyCustomSizedMotif(id: CustomAutoDesignId) {
     setErr(null);
+    setActiveLibraryId(null);
     setActiveCustomId(id);
     setMode("fit");
     const iw = Math.max(200, w - 2 * margin);
@@ -595,102 +604,121 @@ function App() {
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
-  // --- ÉCRAN DE CONNEXION PAR CODE D'ACCÈS ---
+  // --- ÉCRAN DE CONNEXION REDESIGNÉ ---
   if (!isUnlocked) {
     return (
-      <div className="blueprint flex min-h-screen items-center justify-center p-4 font-sans text-foreground">
-        <div className="panel w-full max-w-md space-y-5 p-6 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-primary/40 bg-primary/15">
-              <div className="h-4 w-4 rotate-45 bg-primary shadow-[0_0_14px_#f97316]" />
+      <div className="blueprint relative flex min-h-screen items-center justify-center overflow-hidden p-4 font-sans text-foreground">
+        <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-primary/15 blur-3xl" />
+        <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-slate-950/90 p-7 shadow-2xl backdrop-blur-xl">
+          <div className="mb-6 flex items-center gap-3.5">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-primary/40 bg-gradient-to-br from-primary/25 to-primary/5 shadow-inner">
+              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-primary shadow-[0_0_16px_#f97316]" />
             </div>
             <div>
-              <h1 className="text-xl font-black tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
-              <p className="font-mono text-xs text-muted-foreground">Accès réservé · Studio CAO / FAO CNC</p>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-black tracking-tight text-white">LaserMetal <span className="text-primary">Pro</span></h1>
+                <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                  CAO/FAO
+                </span>
+              </div>
+              <p className="mt-0.5 font-mono text-xs text-slate-400">Studio Découpe Laser Fibre & Plasma</p>
             </div>
           </div>
 
           <form onSubmit={handlePlatformLogin} className="space-y-4">
             <div>
-              <span className="label">Code d'accès plateforme</span>
+              <label className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Code d'accès atelier
+              </label>
               <input
                 type="password"
-                className="field text-center font-mono text-base tracking-widest uppercase"
-                placeholder="••••••••"
+                className="w-full rounded-xl border border-white/10 bg-slate-900/90 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-white uppercase outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+                placeholder="••••••••••••"
                 value={loginCode}
                 onChange={(e) => setLoginCode(e.target.value)}
                 autoFocus
               />
             </div>
             {loginError && (
-              <p className="rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
                 {loginError}
-              </p>
+              </div>
             )}
-            <button type="submit" className="btn-primary w-full py-2.5 text-sm font-bold">
-              Déverrouiller l'atelier
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-orange-500/20 transition hover:brightness-110 active:scale-[0.99]"
+            >
+              Ouvrir le studio CNC
             </button>
           </form>
 
-          <p className="border-t border-border pt-3 text-center font-mono text-[11px] text-muted-foreground">
-            AHT Design · Découpe Laser Fibre & Plasma 1:1
-          </p>
+          <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4 font-mono text-[11px] text-slate-500">
+            <span>AHT DESIGN</span>
+            <span>EXPORT DXF 1:1 · MM</span>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 font-sans text-slate-100">
       {/* --- FENÊTRE MODALE DE CODE POUR TÉLÉCHARGEMENT --- */}
       {pendingExport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="panel w-full max-w-sm space-y-4 p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
-              <span className="font-mono text-xs font-bold uppercase text-primary">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-3">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-primary">
                 Validation Export {pendingExport.toUpperCase()}
               </span>
               <button
                 type="button"
                 onClick={() => setPendingExport(null)}
-                className="text-xs text-muted-foreground hover:text-foreground"
+                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/5 hover:text-white"
               >
-                Fermer ✕
+                ✕
               </button>
             </div>
 
-            <p className="text-xs text-muted-foreground">
-              Saisissez votre <strong className="text-foreground">code d'autorisation de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} 1:1 :
+            <p className="mb-4 text-xs leading-relaxed text-slate-300">
+              Saisissez votre <strong className="text-white">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
             </p>
 
-            <form onSubmit={confirmProtectedExport} className="space-y-3">
+            <form onSubmit={confirmProtectedExport} className="space-y-3.5">
               <input
                 type="password"
-                className="field text-center font-mono text-base tracking-widest uppercase"
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-center font-mono text-base tracking-widest text-white uppercase outline-none focus:border-primary"
                 placeholder="CODE EXPORT"
                 value={exportCodeInput}
                 onChange={(e) => setExportCodeInput(e.target.value)}
                 autoFocus
               />
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-400">
                 <input
                   type="checkbox"
                   checked={rememberExportSession}
                   onChange={(e) => setRememberExportSession(e.target.checked)}
                   className="accent-primary"
                 />
-                <span>Mémoriser le déverrouillage pour cette session</span>
+                <span>Mémoriser le code pour cette session</span>
               </label>
               {exportCodeError && (
-                <p className="rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
                   {exportCodeError}
                 </p>
               )}
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" className="btn-ghost w-full" onClick={() => setPendingExport(null)}>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  className="rounded-xl border border-white/10 bg-white/5 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+                  onClick={() => setPendingExport(null)}
+                >
                   Annuler
                 </button>
-                <button type="submit" className="btn-primary w-full">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-primary py-2 text-xs font-bold text-slate-950 hover:brightness-110"
+                >
                   Télécharger
                 </button>
               </div>
@@ -699,38 +727,59 @@ function App() {
         </div>
       )}
 
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/95 px-5 py-3 backdrop-blur">
+      {/* --- BARRE SUPÉRIEURE COMPACTE --- */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-900/95 px-4 backdrop-blur">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/40 bg-primary/15">
             <div className="h-3.5 w-3.5 rotate-45 bg-primary shadow-[0_0_10px_#f97316]" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-black tracking-tight">LaserMetal <span className="text-primary">Pro</span></h1>
-              <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
-                CNC 1:1 READY
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-base font-black tracking-tight text-white">LaserMetal <span className="text-primary">Pro</span></h1>
+            <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-400 sm:inline-block">
+              CNC 1:1
+            </span>
+            {verifiedExportCode && (
+              <span className="hidden rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary md:inline-block">
+                EXPORT ACTIF
               </span>
-              {verifiedExportCode && (
-                <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
-                  EXPORT DÉVERROUILLÉ
-                </span>
-              )}
-            </div>
-            <p className="hidden font-mono text-[11px] text-muted-foreground sm:block">Studio CAO / FAO · Découpe Laser Fibre & Plasma</p>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-ghost" disabled={!trace} onClick={() => requestProtectedExport("pdf")}>
+
+        {/* Résumé rapide au centre */}
+        <div className="hidden items-center gap-4 rounded-full border border-white/10 bg-slate-950/80 px-4 py-1 font-mono text-xs text-slate-300 xl:flex">
+          <span>Ouvrage : <strong className="text-white">{w} × {h} mm</strong></span>
+          <span className="text-white/20">|</span>
+          <span>Épaisseur : <strong className="text-white">{thick} mm</strong></span>
+          <span className="text-white/20">|</span>
+          <span>Poids net : <strong className="text-primary">{stats.netWeight.toFixed(1)} kg</strong></span>
+        </div>
+
+        {/* Boutons d'exportation */}
+        <div className="flex items-center gap-2">
+          <button
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-40"
+            disabled={!trace}
+            onClick={() => requestProtectedExport("pdf")}
+          >
             Devis PDF
           </button>
-          <button className="btn-ghost" disabled={!trace} onClick={() => requestProtectedExport("svg")}>
-            Export SVG
-          </button>
-          <button className="btn-primary" disabled={!trace} onClick={() => requestProtectedExport("dxf")}>
-            Export DXF 1:1 (mm)
+          <button
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-40"
+            disabled={!trace}
+            onClick={() => requestProtectedExport("svg")}
+          >
+            SVG
           </button>
           <button
-            className="btn-ghost px-2.5 text-xs text-muted-foreground"
+            className="rounded-lg bg-gradient-to-r from-orange-500 to-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-md shadow-orange-500/20 transition hover:brightness-110 disabled:opacity-40"
+            disabled={!trace}
+            onClick={() => requestProtectedExport("dxf")}
+          >
+            Export DXF 1:1
+          </button>
+          <button
+            className="ml-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 transition hover:bg-red-500/10 hover:text-red-300"
             onClick={handlePlatformLogout}
             title="Verrouiller la plateforme"
           >
@@ -739,286 +788,465 @@ function App() {
         </div>
       </header>
 
-      <div className="grid flex-1 lg:grid-cols-[410px_1fr]">
-        <aside className="space-y-4 overflow-y-auto border-r border-border bg-sidebar p-4 lg:max-h-[calc(100vh-61px)]">
-          <section className="panel">
-            <div className="step"><span className="step-n">1</span>Source & Préparation du Motif</div>
+      {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL ORGANISÉ + ZONE CAO --- */}
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[390px_1fr]">
+        {/* PANNEAU GAUCHE AVEC ONGLETS D'ÉTAPES */}
+        <aside className="flex min-h-0 flex-col border-r border-white/10 bg-slate-900/70">
+          {/* Navigation des 3 étapes */}
+          <div className="grid grid-cols-3 border-b border-white/10 bg-slate-950/60 p-1.5 gap-1">
+            <button
+              onClick={() => setStudioStep("motif")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                studioStep === "motif"
+                  ? "bg-primary text-slate-950 shadow"
+                  : "text-slate-400 hover:bg-white/5 hover:text-white"
+              }`}
+            >
+              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "motif" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>1</span>
+              Motif
+            </button>
+            <button
+              onClick={() => setStudioStep("sheet")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                studioStep === "sheet"
+                  ? "bg-primary text-slate-950 shadow"
+                  : "text-slate-400 hover:bg-white/5 hover:text-white"
+              }`}
+            >
+              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "sheet" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>2</span>
+              Tôle & CNC
+            </button>
+            <button
+              onClick={() => setStudioStep("quote")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                studioStep === "quote"
+                  ? "bg-primary text-slate-950 shadow"
+                  : "text-slate-400 hover:bg-white/5 hover:text-white"
+              }`}
+            >
+              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "quote" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>3</span>
+              Chiffrage
+            </button>
+          </div>
 
-            <div className="mb-3 grid grid-cols-2 gap-1 rounded-md bg-secondary p-1 sm:grid-cols-4">
-              <button className={`seg ${sourceTab === "image" ? "seg-on" : ""}`} onClick={() => setSourceTab("image")}>Photo / Croquis</button>
-              <button className={`seg ${sourceTab === "text" ? "seg-on" : ""}`} onClick={() => setSourceTab("text")}>Texte Pochoir</button>
-              <button className={`seg ${sourceTab === "library" ? "seg-on" : ""}`} onClick={() => setSourceTab("library")}>Modèles CNC</button>
-              <button className={`seg ${sourceTab === "custom" ? "seg-on" : ""}`} onClick={() => setSourceTab("custom")}>Sur Mesure</button>
-            </div>
-
-            {sourceTab === "image" && (
+          {/* CONTENU DE L'ÉTAPE ACTIVE */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
+            {studioStep === "motif" && (
               <>
-                <label className="btn-ghost w-full cursor-pointer">
-                  {source ? "Changer de photo / croquis" : "Importer une photo ou un croquis"}
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-                </label>
-
-                {source && (
-                  <>
-                    <p className="mt-2 text-[11px] text-muted-foreground">Placez les 4 points orange sur les 4 coins du motif pour corriger la perspective :</p>
-                    <div
-                      ref={boxRef}
-                      onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
-                      onPointerUp={() => setDragIdx(null)}
-                      onPointerLeave={() => setDragIdx(null)}
-                      className="relative mt-2 select-none overflow-hidden rounded border border-border bg-black touch-none"
-                    >
-                      <img src={source} alt="Original" className="block w-full pointer-events-none" />
-                      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-                        <polygon
-                          points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-                          fill="rgba(249,115,22,0.12)"
-                          stroke="#f97316"
-                          strokeWidth="0.6"
-                        />
-                      </svg>
-                      {corners.map(([nx, ny], idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
-                          style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
-                          className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-primary-foreground shadow"
-                        >
-                          {idx + 1}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <button className="btn-primary w-full text-xs" disabled={!!busy} onClick={applyRectify}>Redresser 4 coins</button>
-                      <button className="btn-ghost w-full text-xs" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>Réinitialiser</button>
-                    </div>
-
-                    {bwPreview && (
-                      <div className="mt-2.5 rounded border border-border bg-secondary/40 p-2">
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">
-                          <span>Aperçu découpe en direct (sombre = ajour)</span>
-                          {rectified && <span className="text-emerald-400">Redressé ✓</span>}
-                        </div>
-                        <img src={bwPreview} alt="Aperçu seuil N&B" className="max-h-36 w-full rounded object-contain bg-slate-900" />
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <div className="mt-3 space-y-2">
-                  <div>
-                    <span className="label">Seuil noir / blanc : {threshold}</span>
-                    <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
-                  </div>
-                  <div>
-                    <span className="label">Lissage des courbes : {smoothLevel} px</span>
-                    <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-primary" />
-                  </div>
-                </div>
-
-                <div className="mt-3 flex flex-col gap-1.5 rounded bg-secondary/60 p-2 text-xs">
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
-                    <span>Inverser noir / blanc (ajours)</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
-                    <span>Symétrie parfaite Gauche / Droite</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
-                    <span>Symétrie parfaite Haut / Bas</span>
-                  </label>
-                </div>
-
-                <button className="btn-primary mt-3 w-full" disabled={!source || !!busy} onClick={vectorize}>Vectoriser le motif</button>
-              </>
-            )}
-
-            {sourceTab === "text" && (
-              <div className="space-y-3 text-xs">
-                <div>
-                  <span className="label">Texte / Enseigne à découper</span>
-                  <input className="field" value={stencilText} onChange={(e) => setStencilText(e.target.value)} placeholder="Ex: AHT DESIGN" />
-                </div>
-                <label className="flex cursor-pointer items-center gap-2 rounded bg-secondary/60 p-2">
-                  <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-primary" />
-                  <span>Ajouter des ponts pochoir (retient l'intérieur des lettres O, A, D, B...)</span>
-                </label>
-                <button className="btn-primary w-full" onClick={applyStencilText}>Générer le tracé texte</button>
-              </div>
-            )}
-
-            {sourceTab === "library" && (
-              <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1 text-xs">
-                <p className="text-muted-foreground">26 modèles complets garantis sans pièces flottantes (prêts pour DXF) :</p>
-                {["Haute Complexité / Prestige", "Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
-                  <div key={cat} className="space-y-1.5">
-                    <div className="font-semibold text-primary">{cat}</div>
-                    {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => applyLibraryMotif(m.id)}
-                        className="w-full rounded border border-border bg-secondary/60 px-3 py-2 text-left transition hover:border-primary hover:bg-secondary"
-                      >
-                        <div className="font-semibold text-foreground">{m.label}</div>
-                        <div className="text-[11px] text-muted-foreground">{m.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {sourceTab === "custom" && (
-              <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-1 text-xs">
-                <p className="text-muted-foreground">
-                  Ces 10 modèles se recalculent <strong className="text-foreground">automatiquement aux dimensions exactes ({w} × {h} mm)</strong> sans jamais déformer les cercles ni les losanges :
-                </p>
-                <div className="space-y-1.5">
-                  {CUSTOM_AUTO_DESIGNS.map((item) => (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 p-1.5">
+                  {[
+                    { id: "custom", label: "Sur Mesure ★" },
+                    { id: "library", label: "Catalogue (26)" },
+                    { id: "image", label: "Photo / Croquis" },
+                    { id: "text", label: "Texte Pochoir" },
+                  ].map((tab) => (
                     <button
-                      key={item.id}
-                      onClick={() => applyCustomSizedMotif(item.id)}
-                      className={`w-full rounded border px-3 py-2 text-left transition ${
-                        activeCustomId === item.id
-                          ? "border-primary bg-primary/15"
-                          : "border-border bg-secondary/60 hover:border-primary hover:bg-secondary"
+                      key={tab.id}
+                      onClick={() => setSourceTab(tab.id as typeof sourceTab)}
+                      className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                        sourceTab === tab.id
+                          ? "bg-white/15 text-white shadow-sm"
+                          : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
                       }`}
                     >
-                      <div className="font-semibold text-foreground">{item.label}</div>
-                      <div className="text-[11px] text-muted-foreground">{item.desc}</div>
+                      {tab.label}
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
 
-            {busy && <p className="mt-2 animate-pulse font-mono text-xs text-primary">{busy}</p>}
-            {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
-          </section>
-
-          <section className="panel">
-            <div className="step"><span className="step-n">2</span>Dimensions Ouvrage (mm)</div>
-            <span className="label">Préréglage tôlerie</span>
-            <select className="field" value={preset} onChange={(e) => pickPreset(e.target.value)}>
-              {groups.map((g) => <optgroup key={g} label={g}>{PRESETS.filter((p) => p.group === g).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>)}
-              <option value="custom">Sur mesure</option>
-            </select>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <div><span className="label">Largeur (mm)</span><input className="field" type="number" min={50} value={w} onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
-              <div><span className="label">Hauteur (mm)</span><input className="field" type="number" min={50} value={h} onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }} /></div>
-            </div>
-            {isStair && (
-              <div className="mt-3"><span className="label">Inclinaison escalier : {angle}°</span>
-                <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-primary" /></div>
-            )}
-          </section>
-
-          <section className="panel">
-            <div className="step"><span className="step-n">3</span>Tôlerie, Contrôle & Chiffrage</div>
-            <span className="label">Cadre plein / marge de soudure (mm)</span>
-            <input className="field" type="number" min={0} value={margin} onChange={(e) => setMargin(Math.max(0, +e.target.value))} />
-
-            <span className="label mt-3">Ajustement du motif</span>
-            <div className="flex gap-1 rounded-md bg-secondary p-1">
-              <button className={`seg ${mode === "stretch" ? "seg-on" : ""}`} onClick={() => setMode("stretch")}>Remplir l'ouvrage</button>
-              <button className={`seg ${mode === "fit" ? "seg-on" : ""}`} onClick={() => setMode("fit")}>Proportionnel</button>
-              <button className={`seg ${mode === "tile" ? "seg-on" : ""}`} onClick={() => setMode("tile")}>Mosaïque</button>
-            </div>
-            {mode === "tile" && <div className="mt-2"><span className="label">Largeur d'un motif (mm)</span><input className="field" type="number" min={10} value={tileW} onChange={(e) => setTileW(Math.max(10, +e.target.value))} /></div>}
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <div>
-                <span className="label">Machine CNC</span>
-                <div className="flex gap-1 rounded-md bg-secondary p-1">
-                  <button className={`seg ${machineType === "laser" ? "seg-on" : ""}`} onClick={() => setMachineType("laser")}>Laser</button>
-                  <button className={`seg ${machineType === "plasma" ? "seg-on" : ""}`} onClick={() => setMachineType("plasma")}>Plasma</button>
-                </div>
-              </div>
-              <div>
-                <span className="label">Épaisseur acier</span>
-                <select className="field py-1.5" value={thick} onChange={(e) => setThick(+e.target.value)}>
-                  {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
-                </select>
-              </div>
-            </div>
-
-            {machineType === "plasma" && layout.cuts.length > 180 && (
-              <p className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
-                ⚡ Mode Plasma ({layout.cuts.length} contours) : prévoyez une buse fine (45A) et vérifiez que les ponts entre ajours font au moins {(thick * 1.5).toFixed(1)} mm.
-              </p>
-            )}
-
-            {trace && (
-              <div className={`mt-3 rounded border p-2.5 text-xs ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
-                {layout.floatingIndices.length > 0 ? (
-                  <div className="space-y-1">
-                    <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s) détectée(s)</div>
-                    <p className="text-[11px] opacity-90">Ces morceaux internes ne sont pas reliés à la tôle et tomberont à la découpe (exportés sur le calque ZONES_FRAGILES_ILOTS).</p>
-                    <label className="flex cursor-pointer items-center gap-1.5 pt-1">
-                      <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} />
-                      <span>Surligner en rouge sur le plan</span>
-                    </label>
+                {sourceTab === "custom" && (
+                  <div className="space-y-2.5">
+                    <div className="rounded-xl border border-primary/25 bg-primary/10 px-3 py-2 text-[11px] leading-relaxed text-slate-200">
+                      Recalcul automatique sur <strong className="text-primary">{w} × {h} mm</strong> sans déformer les cercles ni les motifs.
+                    </div>
+                    <div className="space-y-2">
+                      {CUSTOM_AUTO_DESIGNS.map((item) => {
+                        const active = activeCustomId === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            onClick={() => applyCustomSizedMotif(item.id)}
+                            className={`w-full rounded-xl border p-3 text-left transition ${
+                              active
+                                ? "border-primary bg-primary/15 shadow-md shadow-primary/10"
+                                : "border-white/10 bg-slate-950/50 hover:border-white/25 hover:bg-slate-950"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-white">{item.label}</span>
+                              {active && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-400">{item.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                ) : (
-                  <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante détectée.</div>
+                )}
+
+                {sourceTab === "library" && (
+                  <div className="space-y-4">
+                    {["Haute Complexité / Prestige", "Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
+                      <div key={cat} className="space-y-1.5">
+                        <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">{cat}</div>
+                        {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => {
+                          const active = activeLibraryId === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              onClick={() => applyLibraryMotif(m.id)}
+                              className={`w-full rounded-xl border p-2.5 text-left transition ${
+                                active
+                                  ? "border-primary bg-primary/15"
+                                  : "border-white/10 bg-slate-950/50 hover:border-white/25 hover:bg-slate-950"
+                              }`}
+                            >
+                              <div className="text-xs font-semibold text-white">{m.label}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-400">{m.desc}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {sourceTab === "image" && (
+                  <div className="space-y-3">
+                    <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-slate-950/60 p-4 text-center transition hover:border-primary hover:bg-slate-950">
+                      <span className="text-xs font-bold text-white">
+                        {source ? "Changer l'image importée" : "+ Importer une photo ou un croquis"}
+                      </span>
+                      <span className="mt-1 text-[11px] text-slate-400">JPG, PNG, photo de portail ou dessin noir & blanc</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+                    </label>
+
+                    {source && (
+                      <div className="space-y-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
+                        <p className="text-[11px] text-slate-300">1. Ajustez les 4 coins orange sur le motif :</p>
+                        <div
+                          ref={boxRef}
+                          onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
+                          onPointerUp={() => setDragIdx(null)}
+                          onPointerLeave={() => setDragIdx(null)}
+                          className="relative select-none overflow-hidden rounded-lg border border-white/10 bg-black touch-none"
+                        >
+                          <img src={source} alt="Original" className="block w-full pointer-events-none" />
+                          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                            <polygon
+                              points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+                              fill="rgba(249,115,22,0.14)"
+                              stroke="#f97316"
+                              strokeWidth="0.7"
+                            />
+                          </svg>
+                          {corners.map(([nx, ny], idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
+                              style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
+                              className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-slate-950 shadow"
+                            >
+                              {idx + 1}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button className="rounded-lg bg-white/10 py-1.5 text-xs font-semibold text-white hover:bg-white/15" disabled={!!busy} onClick={applyRectify}>
+                            Redresser 4 coins
+                          </button>
+                          <button className="rounded-lg border border-white/10 py-1.5 text-xs text-slate-400 hover:text-white" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>
+                            Réinitialiser
+                          </button>
+                        </div>
+
+                        {bwPreview && (
+                          <div className="pt-1">
+                            <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+                              <span>Aperçu découpe (sombre = ajour)</span>
+                              {rectified && <span className="text-emerald-400">Redressé ✓</span>}
+                            </div>
+                            <img src={bwPreview} alt="Aperçu N&B" className="max-h-32 w-full rounded-lg border border-white/10 bg-slate-900 object-contain" />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span className="text-slate-400">Seuil noir / blanc</span>
+                          <span className="font-mono text-white">{threshold}</span>
+                        </div>
+                        <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span className="text-slate-400">Lissage des courbes</span>
+                          <span className="font-mono text-white">{smoothLevel} px</span>
+                        </div>
+                        <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-primary" />
+                      </div>
+                      <div className="space-y-1.5 border-t border-white/10 pt-2">
+                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                          <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
+                          <span>Inverser noir / blanc (ajours)</span>
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                          <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
+                          <span>Symétrie Gauche / Droite</span>
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                          <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
+                          <span>Symétrie Haut / Bas</span>
+                        </label>
+                      </div>
+                      <button
+                        className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                        disabled={!source || !!busy}
+                        onClick={vectorize}
+                      >
+                        Vectoriser le motif
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {sourceTab === "text" && (
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5 text-xs">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Texte / Enseigne à découper</label>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 font-bold text-white outline-none focus:border-primary"
+                        value={stencilText}
+                        onChange={(e) => setStencilText(e.target.value)}
+                        placeholder="Ex: AHT DESIGN"
+                      />
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/5 p-2.5 text-slate-300">
+                      <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-primary" />
+                      <span>Ponts pochoir automatiques (retient l'intérieur des lettres O, A, D, B…)</span>
+                    </label>
+                    <button
+                      className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 hover:brightness-110"
+                      onClick={applyStencilText}
+                    >
+                      Générer le tracé texte
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ==================== ÉTAPE 2 : TÔLE & CNC ==================== */}
+            {studioStep === "sheet" && (
+              <div className="space-y-4 text-xs">
+                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Dimensions de l'ouvrage</div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Format standard</label>
+                    <select
+                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-white outline-none focus:border-primary"
+                      value={preset}
+                      onChange={(e) => pickPreset(e.target.value)}
+                    >
+                      {groups.map((g) => (
+                        <optgroup key={g} label={g}>
+                          {PRESETS.filter((p) => p.group === g).map((p) => (
+                            <option key={p.id} value={p.id}>{p.label}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="custom">Format personnalisé</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Largeur (mm)</label>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
+                        type="number"
+                        min={50}
+                        value={w}
+                        onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Hauteur (mm)</label>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
+                        type="number"
+                        min={50}
+                        value={h}
+                        onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Cadre plein / marge de soudure (mm)</label>
+                    <input
+                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
+                      type="number"
+                      min={0}
+                      value={margin}
+                      onChange={(e) => setMargin(Math.max(0, +e.target.value))}
+                    />
+                  </div>
+
+                  {isStair && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span className="text-slate-400">Inclinaison escalier</span>
+                        <span className="font-mono text-primary">{angle}°</span>
+                      </div>
+                      <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-primary" />
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Placement & Découpe</div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Ajustement sur la tôle</label>
+                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
+                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "fit" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("fit")}>Proportionnel</button>
+                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "stretch" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("stretch")}>Remplir</button>
+                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "tile" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("tile")}>Mosaïque</button>
+                    </div>
+                  </div>
+
+                  {mode === "tile" && (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Largeur d'un carreau (mm)</label>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white"
+                        type="number"
+                        min={10}
+                        value={tileW}
+                        onChange={(e) => setTileW(Math.max(10, +e.target.value))}
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Procédé CNC</label>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
+                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "laser" ? "bg-primary text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("laser")}>Laser</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "plasma" ? "bg-primary text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Épaisseur acier</label>
+                      <select
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                        value={thick}
+                        onChange={(e) => setThick(+e.target.value)}
+                      >
+                        {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
+                      </select>
+                    </div>
+                  </div>
+
+                  {machineType === "plasma" && layout.cuts.length > 180 && (
+                    <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-300">
+                      ⚡ Mode Plasma ({layout.cuts.length} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
+                    </p>
+                  )}
+                </div>
+
+                {trace && (
+                  <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
+                    {layout.floatingIndices.length > 0 ? (
+                      <div className="space-y-1.5">
+                        <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s)</div>
+                        <p className="text-[11px] opacity-90">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
+                        <label className="flex cursor-pointer items-center gap-2 pt-1">
+                          <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-500" />
+                          <span>Surligner en rouge sur le plan</span>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante.</div>
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
-            <dl className="mt-3 grid grid-cols-2 gap-2 font-mono text-xs">
-              <Stat k="Poids tôle brute" v={`${stats.grossWeight.toFixed(1)} kg`} />
-              <Stat k="Poids net découpé" v={`${stats.netWeight.toFixed(1)} kg`} hi />
-              <Stat k="Longueur de coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
-              <Stat k="Surface ajourée" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
-            </dl>
+            {/* ==================== ÉTAPE 3 : CHIFFRAGE & DEVIS ==================== */}
+            {studioStep === "quote" && (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-2 font-mono">
+                  <Stat k="Poids brut" v={`${stats.grossWeight.toFixed(1)} kg`} />
+                  <Stat k="Poids net" v={`${stats.netWeight.toFixed(1)} kg`} hi />
+                  <Stat k="Longueur coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
+                  <Stat k="Ajourage" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
+                </div>
 
-            <div className="mt-3 rounded bg-secondary/70 p-2.5 text-xs space-y-2">
-              <div className="font-semibold text-foreground">Estimation Atelier & Devis (FCFA)</div>
-              <div className="grid grid-cols-1 gap-2">
-                <div>
-                  <span className="label">Atelier / En-tête devis</span>
-                  <input className="field py-1" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
-                </div>
-                <div>
-                  <span className="label">Nom du client (optionnel)</span>
-                  <input className="field py-1" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
+                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Paramètres du devis (FCFA)</div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Nom de votre atelier</label>
+                    <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Client / Chantier (optionnel)</label>
+                    <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Acier (FCFA/kg)</label>
+                      <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Coupe (FCFA/m)</label>
+                      <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 font-mono">
+                    <div className="flex justify-between text-[11px] text-slate-300">
+                      <span>Matière ({stats.grossWeight.toFixed(1)} kg) :</span>
+                      <span>{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
+                    </div>
+                    <div className="mt-1 flex justify-between text-[11px] text-slate-300">
+                      <span>Découpe ({layout.cutLengthMeters.toFixed(2)} m) :</span>
+                      <span>{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-primary/25 pt-2 text-sm font-black text-primary">
+                      <span>TOTAL ESTIMÉ</span>
+                      <span>{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
+                    </div>
+                  </div>
+
+                  <button
+                    className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                    disabled={!trace}
+                    onClick={() => requestProtectedExport("pdf")}
+                  >
+                    Générer la fiche devis PDF
+                  </button>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <span className="label">Acier (FCFA/kg)</span>
-                  <input type="number" className="field py-1" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
-                </div>
-                <div>
-                  <span className="label">Coupe (FCFA/m)</span>
-                  <input type="number" className="field py-1" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
-                </div>
-              </div>
-              <div className="flex items-center justify-between border-t border-border pt-1.5 font-mono">
-                <span className="text-muted-foreground">Total estimé :</span>
-                <span className="text-sm font-bold text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
-              </div>
-              <button className="btn-ghost w-full text-xs" disabled={!trace} onClick={() => requestProtectedExport("pdf")}>
-                Imprimer / Exporter Devis PDF
-              </button>
-            </div>
-          </section>
+            )}
+
+            {busy && <p className="animate-pulse font-mono text-xs text-primary">{busy}</p>}
+            {err && <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">{err}</p>}
+          </div>
         </aside>
 
-        <main className="blueprint relative flex flex-col min-h-[60vh] p-4">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/85 px-3 py-2 font-mono text-xs text-muted-foreground backdrop-blur">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-semibold text-foreground">1:1 · mm</span>
-              <span>Contours : <strong className="text-foreground">{layout.cuts.length}</strong></span>
-              {trace && <span>Motif : <strong className="text-foreground">{layout.motifW.toFixed(0)} × {layout.motifH.toFixed(0)}</strong> mm{mode === "tile" && ` · ${layout.cols}×${layout.rows}`}</span>}
-            </div>
-
+        {/* ==================== ZONE CENTRALE CAO 1:1 ==================== */}
+        <main className="blueprint relative flex min-h-0 flex-col p-3 sm:p-4">
+          {/* Barre d'outils flottante du plan */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/90 px-3 py-2 font-mono text-xs text-slate-300 shadow-lg backdrop-blur">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px]">Finition :</span>
+              <span className="mr-1 text-[11px] text-slate-400">Rendu métal :</span>
               {[
                 { id: "steel", label: "Acier", dot: "#64748b" },
                 { id: "black", label: "Noir RAL", dot: "#18181b" },
@@ -1028,35 +1256,41 @@ function App() {
               ].map((m) => (
                 <button
                   key={m.id}
-                  onClick={() => setMetalFinish(m.id as "steel" | "corten" | "black" | "gold" | "inox")}
-                  className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] transition ${
-                    metalFinish === m.id ? "bg-primary text-primary-foreground font-semibold" : "bg-secondary hover:bg-secondary/80"
+                  onClick={() => setMetalFinish(m.id as typeof metalFinish)}
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition ${
+                    metalFinish === m.id
+                      ? "bg-primary font-bold text-slate-950 shadow-sm"
+                      : "bg-white/5 text-slate-300 hover:bg-white/10"
                   }`}
                 >
                   <span className="h-2.5 w-2.5 rounded-full border border-white/40" style={{ backgroundColor: m.dot }} />
                   {m.label}
                 </button>
               ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setLightBackdrop((v) => !v)}
-                className="btn-ghost ml-1 px-2 py-0.5 text-[11px]"
-                title="Basculer fond jour / nuit"
+                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10"
               >
                 {lightBackdrop ? "Fond Nuit" : "Fond Jour"}
               </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
-              <span>{Math.round(previewZoom * 100)}%</span>
-              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
+              <div className="flex items-center rounded-lg border border-white/10 bg-slate-950/80 px-1 py-0.5">
+                <button className="px-2 py-0.5 text-slate-300 hover:text-white" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
+                <span className="px-1.5 text-[11px] text-white">{Math.round(previewZoom * 100)}%</span>
+                <button className="px-2 py-0.5 text-slate-300 hover:text-white" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
+              </div>
               {(previewZoom !== 1 || panOffset[0] !== 0 || panOffset[1] !== 0) && (
-                <button className="btn-ghost px-2 py-0.5 text-xs" onClick={resetView}>Centrer</button>
+                <button className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-primary hover:bg-white/10" onClick={resetView}>
+                  Centrer
+                </button>
               )}
             </div>
           </div>
 
-          <div className={`relative flex-1 overflow-hidden rounded-xl border border-border transition-colors ${lightBackdrop ? "bg-slate-100" : ""}`}>
+          {/* Canvas SVG */}
+          <div className={`relative flex-1 overflow-hidden rounded-2xl border border-white/10 shadow-inner transition-colors ${lightBackdrop ? "bg-slate-100" : "bg-slate-950/60"}`}>
             <Preview
               layout={layout}
               w={w}
@@ -1070,11 +1304,32 @@ function App() {
               metalFinish={metalFinish}
               lightBackdrop={lightBackdrop}
             />
-            <span className="pointer-events-none absolute right-3 bottom-2 font-mono text-[10px] text-muted-foreground/75">
-              Molette : zoomer · Glisser : déplacer le plan
-            </span>
+
+            {!trace && (
+              <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 text-center">
+                <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-slate-900/90 p-5 shadow-2xl backdrop-blur">
+                  <p className="text-sm font-bold text-white">Prêt pour la découpe CNC</p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Sélectionnez un modèle dans l'onglet <strong className="text-primary">Sur Mesure ★</strong> ou <strong className="text-white">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Bandeau de télémétrie en bas du plan */}
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/90 px-3.5 py-2 font-mono text-[11px] text-slate-300 backdrop-blur">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>Échelle <strong className="text-white">1:1 (mm)</strong></span>
+                <span>•</span>
+                <span>Contours : <strong className="text-white">{layout.cuts.length}</strong></span>
+                <span>•</span>
+                <span>Coupe : <strong className="text-white">{layout.cutLengthMeters.toFixed(2)} m</strong></span>
+                <span>•</span>
+                <span>Devis : <strong className="text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
+              </div>
+              <span className="hidden text-slate-400 sm:inline">Molette : zoomer · Glisser : déplacer</span>
+            </div>
           </div>
-          {!trace && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-sm text-muted-foreground">Importez un motif, générez un texte pochoir ou choisissez un modèle CNC / Sur Mesure pour le voir sur la tôle.</p>}
         </main>
       </div>
     </div>
@@ -1082,7 +1337,12 @@ function App() {
 }
 
 function Stat({ k, v, hi }: { k: string; v: string; hi?: boolean }) {
-  return <div className="rounded bg-secondary p-2"><dt className="text-[10px] uppercase text-muted-foreground">{k}</dt><dd className={hi ? "font-semibold text-primary" : ""}>{v}</dd></div>;
+  return (
+    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+      <dt className="text-[10px] uppercase tracking-wider text-slate-400">{k}</dt>
+      <dd className={`mt-0.5 text-sm font-bold ${hi ? "text-primary" : "text-white"}`}>{v}</dd>
+    </div>
+  );
 }
 
 function Preview({
@@ -1169,7 +1429,7 @@ function Preview({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
-      className={`mx-auto h-[calc(100vh-145px)] min-h-[420px] w-full select-none touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+      className={`h-full w-full select-none touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
     >
       <defs>
         <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
