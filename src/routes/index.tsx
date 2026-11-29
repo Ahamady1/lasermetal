@@ -296,6 +296,7 @@ function App() {
   const [h, setH] = useState(2100);
   const [angle, setAngle] = useState(0);
   const [margin, setMargin] = useState(35);
+  const [kickplateMm, setKickplateMm] = useState(650);
   const [borderStyle, setBorderStyle] = useState<"none" | "slots" | "double_slots" | "diamonds">("none");
   const [mode, setMode] = useState<"stretch" | "fit" | "tile">("fit");
   const [tileW, setTileW] = useState(300);
@@ -306,8 +307,8 @@ function App() {
     if (!activeCustomId) return;
     const iw = Math.max(200, w - 2 * margin);
     const ih = Math.max(200, h - 2 * margin);
-    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih));
-  }, [activeCustomId, w, h, margin]);
+    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih, { kickplateMm }));
+  }, [activeCustomId, w, h, margin, kickplateMm]);
 
   useEffect(() => {
     const src = rectified ?? source;
@@ -576,7 +577,7 @@ function App() {
     setMode("fit");
     const iw = Math.max(200, w - 2 * margin);
     const ih = Math.max(200, h - 2 * margin);
-    setTrace(generateCustomSizedMotif(id, iw, ih));
+    setTrace(generateCustomSizedMotif(id, iw, ih, { kickplateMm }));
   }
 
   function pickPreset(id: string) {
@@ -966,7 +967,7 @@ function App() {
                   {sourceTab === "custom" && (
                     <div className="space-y-2.5">
                       <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-200">
-                        Recalcul automatique sur <strong className="text-orange-400">{w} × {h} mm</strong> sans déformer les cercles ni les motifs.
+                        14 modèles paramétriques recalculés sur <strong className="text-orange-400">{w} × {h} mm</strong> sans aucune déformation.
                       </div>
                       <div className="space-y-2">
                         {CUSTOM_AUTO_DESIGNS.map((item) => {
@@ -1208,6 +1209,22 @@ function App() {
                         onChange={(e) => setMargin(Math.max(0, +e.target.value))}
                       />
                     </div>
+
+                    {activeCustomId === "auto_soubassement_grille" && (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-orange-400">
+                          Hauteur du soubassement plein (mm)
+                        </label>
+                        <input
+                          className="w-full rounded-lg border border-orange-500/40 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          type="number"
+                          min={120}
+                          max={Math.max(200, h - 200)}
+                          value={kickplateMm}
+                          onChange={(e) => setKickplateMm(Math.max(120, +e.target.value))}
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-400">Bordure décorative périmétrique</label>
