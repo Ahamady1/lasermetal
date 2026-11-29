@@ -1,7 +1,15 @@
 export type Pt = [number, number];
 export type Poly = Pt[];
 
-export type Preset = { id: string; group: string; label: string; w: number; h: number; stair?: boolean; doubleLeaf?: boolean };
+export type Preset = {
+  id: string;
+  group: string;
+  label: string;
+  w: number;
+  h: number;
+  stair?: boolean;
+  doubleLeaf?: boolean;
+};
 
 export const PRESETS: Preset[] = [
   { id: "t1", group: "Formats de tôle", label: "Tôle standard 1000 × 2000", w: 1000, h: 2000 },
@@ -9,8 +17,9 @@ export const PRESETS: Preset[] = [
   { id: "t3", group: "Formats de tôle", label: "Grande tôle 1500 × 3000", w: 1500, h: 3000 },
   { id: "p1", group: "Portes & portails", label: "Porte simple 900 × 2100", w: 900, h: 2100 },
   { id: "p2", group: "Portes & portails", label: "Portail 1 battant 1500 × 2200", w: 1500, h: 2200 },
-  { id: "p3", group: "Portes & portails", label: "Portail 2 battants (2 × 1800 × 2200)", w: 1800, h: 2200, doubleLeaf: true },
-  { id: "p4", group: "Portes & portails", label: "Grand Portail 2 battants (2 × 2000 × 2400)", w: 2000, h: 2400, doubleLeaf: true },
+  { id: "p3", group: "Portes & portails", label: "Portail 2 battants (1 vantail) 1800 × 2200", w: 1800, h: 2200 },
+  { id: "p4", group: "Portes & portails", label: "Portail 2 battants complet 3600 × 2200", w: 3600, h: 2200, doubleLeaf: true },
+  { id: "p5", group: "Portes & portails", label: "Grand portail 2 battants 4000 × 2400", w: 4000, h: 2400, doubleLeaf: true },
   { id: "f1", group: "Fenêtres & grilles", label: "Fenêtre 1200 × 1200", w: 1200, h: 1200 },
   { id: "f2", group: "Fenêtres & grilles", label: "Imposte / Soupirail 1000 × 500", w: 1000, h: 500 },
   { id: "g1", group: "Garde-corps & balcons", label: "Garde-corps / Escalier 1200 × 1000", w: 1200, h: 1000, stair: true },
@@ -220,306 +229,6 @@ export function tracedataToPolys(td: any): Poly[] {
     }
   });
   return out;
-}
-
-/** Normalise une liste de polygones importés (DXF / SVG) vers (0,0) -> (w,h). */
-function normalizeImportedPolys(rawPolys: Poly[]): { polys: Poly[]; w: number; h: number } {
-  const valid = rawPolys
-    .map((p) => {
-      if (p.length > 2 && Math.hypot(p[0]![0] - p[p.length - 1]![0], p[0]![1] - p[p.length - 1]![1]) < 1e-4) {
-        return p.slice(0, -1);
-      }
-      return p;
-    })
-    .filter((p) => p.length >= 3 && polyArea(p) > 0.01);
-
-  if (valid.length === 0) return { polys: [], w: 0, h: 0 };
-
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of valid) {
-    for (const [x, y] of p) {
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-    }
-  }
-  const w = Math.max(1, maxX - minX);
-  const h = Math.max(1, maxY - minY);
-
-  // Si un polygone englobe presque exactement toute la boîte englobante (contour extérieur),
-  // on le retire pour conserver uniquement les ajours intérieurs sur la tôle.
-  const boxArea = w * h;
-  const innerOnly =
-    valid.length > 1
-      ? valid.filter((p) => polyArea(p) < boxArea * 0.94)
-      : valid;
-
-  const targetPolys = innerOnly.length > 0 ? innerOnly : valid;
-
-  let nMinX = Infinity, nMinY = Infinity, nMaxX = -Infinity, nMaxY = -Infinity;
-  for (const p of targetPolys) {
-    for (const [x, y] of p) {
-      if (x < nMinX) nMinX = x;
-      if (y < nMinY) nMinY = y;
-      if (x > nMaxX) nMaxX = x;
-      if (y > nMaxY) nMaxY = y;
-    }
-  }
-  const nw = Math.max(1, nMaxX - nMinX);
-  const nh = Math.max(1, nMaxY - nMinY);
-  const normalized = targetPolys.map((p) => p.map(([x, y]) => [x - nMinX, y - nMinY] as Pt));
-
-  return { polys: normalized, w: nw, h: nh };
-}
-
-/** Parse un fichier DXF externe (LWPOLYLINE, POLYLINE, CIRCLE, ARC, LINE). */
-export function parseExternalDXF(dxfText: string): { polys: Poly[]; w: number; h: number } {
-  const lines = dxfText.split(/\r?\n/).map((l) => l.trim());
-  const pairs: [number, string][] = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = parseInt(lines[i]!, 10);
-    if (!Number.isNaN(code)) pairs.push([code, lines[i + 1]!]);
-  }
-
-  const rawPolys: Poly[] = [];
-  const lineSegments: [Pt, Pt][] = [];
-  let inEntities = false;
-  let i = 0;
-
-  while (i < pairs.length) {
-    const [code, val] = pairs[i]!;
-    if (code === 2 && val === "ENTITIES") {
-      inEntities = true;
-      i++;
-      continue;
-    }
-    if (code === 0 && val === "ENDSEC" && inEntities) {
-      break;
-    }
-    if (!inEntities) {
-      i++;
-      continue;
-    }
-
-    if (code === 0 && val === "LWPOLYLINE") {
-      i++;
-      const pts: Poly = [];
-      let curX: number | null = null;
-      while (i < pairs.length && pairs[i]![0] !== 0) {
-        const [c, v] = pairs[i]!;
-        if (c === 10) {
-          curX = parseFloat(v);
-        } else if (c === 20 && curX !== null) {
-          pts.push([curX, -parseFloat(v)]);
-          curX = null;
-        }
-        i++;
-      }
-      if (pts.length >= 3) rawPolys.push(pts);
-      continue;
-    }
-
-    if (code === 0 && val === "POLYLINE") {
-      i++;
-      const pts: Poly = [];
-      while (i < pairs.length) {
-        const [c, v] = pairs[i]!;
-        if (c === 0 && v === "SEQEND") {
-          i++;
-          break;
-        }
-        if (c === 0 && v === "VERTEX") {
-          i++;
-          let vx = 0, vy = 0;
-          while (i < pairs.length && pairs[i]![0] !== 0) {
-            const [vc, vv] = pairs[i]!;
-            if (vc === 10) vx = parseFloat(vv);
-            if (vc === 20) vy = -parseFloat(vv);
-            i++;
-          }
-          pts.push([vx, vy]);
-          continue;
-        }
-        i++;
-      }
-      if (pts.length >= 3) rawPolys.push(pts);
-      continue;
-    }
-
-    if (code === 0 && val === "CIRCLE") {
-      i++;
-      let cx = 0, cy = 0, r = 0;
-      while (i < pairs.length && pairs[i]![0] !== 0) {
-        const [c, v] = pairs[i]!;
-        if (c === 10) cx = parseFloat(v);
-        if (c === 20) cy = -parseFloat(v);
-        if (c === 40) r = parseFloat(v);
-        i++;
-      }
-      if (r > 0) {
-        const circle: Poly = [];
-        for (let s = 0; s < 36; s++) {
-          const a = (s / 36) * Math.PI * 2;
-          circle.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-        }
-        rawPolys.push(circle);
-      }
-      continue;
-    }
-
-    if (code === 0 && val === "LINE") {
-      i++;
-      let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-      while (i < pairs.length && pairs[i]![0] !== 0) {
-        const [c, v] = pairs[i]!;
-        if (c === 10) x1 = parseFloat(v);
-        if (c === 20) y1 = -parseFloat(v);
-        if (c === 11) x2 = parseFloat(v);
-        if (c === 21) y2 = -parseFloat(v);
-        i++;
-      }
-      if (Math.hypot(x2 - x1, y2 - y1) > 1e-4) {
-        lineSegments.push([[x1, y1], [x2, y2]]);
-      }
-      continue;
-    }
-
-    i++;
-  }
-
-  // Chaîner les entités LINE contiguës en polygones fermés si le DXF vient d'un export ancien
-  if (lineSegments.length > 0) {
-    const used = new Uint8Array(lineSegments.length);
-    const eps = 0.05;
-    for (let s = 0; s < lineSegments.length; s++) {
-      if (used[s]) continue;
-      used[s] = 1;
-      const chain: Poly = [lineSegments[s]![0], lineSegments[s]![1]];
-      let grew = true;
-      while (grew) {
-        grew = false;
-        const tail = chain[chain.length - 1]!;
-        for (let k = 0; k < lineSegments.length; k++) {
-          if (used[k]) continue;
-          const [a, b] = lineSegments[k]!;
-          if (Math.hypot(a[0] - tail[0], a[1] - tail[1]) <= eps) {
-            used[k] = 1;
-            chain.push(b);
-            grew = true;
-            break;
-          }
-          if (Math.hypot(b[0] - tail[0], b[1] - tail[1]) <= eps) {
-            used[k] = 1;
-            chain.push(a);
-            grew = true;
-            break;
-          }
-        }
-      }
-      if (chain.length >= 3) rawPolys.push(chain);
-    }
-  }
-
-  return normalizeImportedPolys(rawPolys);
-}
-
-/** Parse un fichier SVG externe (path, polygon, polyline, rect, circle, ellipse) via le DOM du navigateur. */
-export function parseExternalSVG(svgText: string): { polys: Poly[]; w: number; h: number } {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(svgText, "image/svg+xml");
-  const svgEl = doc.querySelector("svg");
-  if (!svgEl) return { polys: [], w: 0, h: 0 };
-
-  const host = document.createElement("div");
-  host.style.position = "fixed";
-  host.style.left = "-99999px";
-  host.style.top = "-99999px";
-  host.style.visibility = "hidden";
-  const importedSvg = document.importNode(svgEl, true);
-  host.appendChild(importedSvg);
-  document.body.appendChild(host);
-
-  const rawPolys: Poly[] = [];
-  try {
-    const shapes = importedSvg.querySelectorAll("path, polygon, polyline, rect, circle, ellipse");
-    shapes.forEach((el) => {
-      const tag = el.tagName.toLowerCase();
-      if (tag === "polygon" || tag === "polyline") {
-        const ptsAttr = el.getAttribute("points") || "";
-        const nums = ptsAttr.trim().split(/[\s,]+/).map(Number).filter((n) => !Number.isNaN(n));
-        const pts: Poly = [];
-        for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i]!, nums[i + 1]!]);
-        if (pts.length >= 3) rawPolys.push(pts);
-        return;
-      }
-      if (tag === "rect") {
-        const x = parseFloat(el.getAttribute("x") || "0");
-        const y = parseFloat(el.getAttribute("y") || "0");
-        const rw = parseFloat(el.getAttribute("width") || "0");
-        const rh = parseFloat(el.getAttribute("height") || "0");
-        if (rw > 0 && rh > 0) {
-          rawPolys.push([[x, y], [x + rw, y], [x + rw, y + rh], [x, y + rh]]);
-        }
-        return;
-      }
-      if (tag === "circle") {
-        const cx = parseFloat(el.getAttribute("cx") || "0");
-        const cy = parseFloat(el.getAttribute("cy") || "0");
-        const r = parseFloat(el.getAttribute("r") || "0");
-        if (r > 0) {
-          const pts: Poly = [];
-          for (let s = 0; s < 36; s++) {
-            const a = (s / 36) * Math.PI * 2;
-            pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-          }
-          rawPolys.push(pts);
-        }
-        return;
-      }
-      if (tag === "ellipse") {
-        const cx = parseFloat(el.getAttribute("cx") || "0");
-        const cy = parseFloat(el.getAttribute("cy") || "0");
-        const rx = parseFloat(el.getAttribute("rx") || "0");
-        const ry = parseFloat(el.getAttribute("ry") || "0");
-        if (rx > 0 && ry > 0) {
-          const pts: Poly = [];
-          for (let s = 0; s < 36; s++) {
-            const a = (s / 36) * Math.PI * 2;
-            pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
-          }
-          rawPolys.push(pts);
-        }
-        return;
-      }
-      if (tag === "path") {
-        const pathEl = el as SVGPathElement;
-        const d = pathEl.getAttribute("d") || "";
-        // Découper les sous-chemins (M...Z) séparément pour préserver les trous/îlots
-        const subPaths = d.match(/[Mm][^Mm]*/g) || [d];
-        for (const sub of subPaths) {
-          const tempPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
-          tempPath.setAttribute("d", sub);
-          importedSvg.appendChild(tempPath);
-          const totalLen = tempPath.getTotalLength();
-          if (totalLen > 1) {
-            const steps = Math.min(180, Math.max(24, Math.round(totalLen / 3)));
-            const pts: Poly = [];
-            for (let s = 0; s < steps; s++) {
-              const p = tempPath.getPointAtLength((s / steps) * totalLen);
-              pts.push([p.x, p.y]);
-            }
-            if (pts.length >= 3) rawPolys.push(pts);
-          }
-          importedSvg.removeChild(tempPath);
-        }
-      }
-    });
-  } finally {
-    document.body.removeChild(host);
-  }
-
-  return normalizeImportedPolys(rawPolys);
 }
 
 /** Générateur de texte pochoir avec ponts automatiques pour enseignes / portails. */
@@ -1807,11 +1516,11 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
 }
 
 export const polyToPath = (p: Poly) =>
-  "M" + p.map(([x, y]) => `${f(x)}${f(y)}`).join("L") + "Z";
+  "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
 
 export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)}${f(totalH)}">
+<svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
 <g fill="none" stroke-width="0.2">
 <path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
