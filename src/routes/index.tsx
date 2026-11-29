@@ -5,6 +5,7 @@ import {
   LIBRARY_MOTIFS,
   PRESETS,
   THICKNESSES,
+  bridgeToRectPoly,
   computeLayout,
   generateCustomSizedMotif,
   generateLibraryMotif,
@@ -15,6 +16,7 @@ import {
   toDXF,
   toSVG,
   tracedataToPolys,
+  type BridgeSegment,
   type CustomAutoDesignId,
   type LibraryMotifId,
   type Poly,
@@ -414,7 +416,7 @@ function parseExternalSVG(svgText: string): { polys: Poly[]; w: number; h: numbe
   return normalizeImportedPolys(polys);
 }
 
-type DrawTool = "select" | "freehand" | "polygon" | "circle" | "rect" | "diamond" | "star";
+type DrawTool = "select" | "bridge" | "freehand" | "polygon" | "circle" | "rect" | "diamond" | "star";
 type TransformMode =
   | { kind: "move"; lastPt: Pt }
   | { kind: "rotate"; center: Pt; startAngle: number; initialPolys: Poly[] }
@@ -537,6 +539,60 @@ function mirrorPolysHorizontal(polys: Poly[], leafW: number): Poly[] {
   return polys.map((p) => [...p].reverse().map(([x, y]) => [leafW - x, y] as Pt));
 }
 
+// --- GESTION LOCALE DES CODES ADMIN (SANS SUPABASE) ---
+type AdminManagedCode = {
+  id: string;
+  code: string;
+  scope: "platform" | "export";
+  label: string;
+  maxUses: number | null; // null = illimité
+  usedCount: number;
+  active: boolean;
+  createdAt: string;
+};
+
+const ADMIN_CODES_STORAGE_KEY = "lasermetal_admin_codes_v1";
+const ADMIN_MASTER_SECRET = "AHT-PRO-2026";
+
+function loadAdminCodes(): AdminManagedCode[] {
+  try {
+    const raw = localStorage.getItem(ADMIN_CODES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AdminManagedCode[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAdminCodes(list: AdminManagedCode[]) {
+  try {
+    localStorage.setItem(ADMIN_CODES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore
+  }
+}
+
+function checkAndConsumeAdminCode(codeInput: string, scope: "platform" | "export", consume: boolean): boolean {
+  const cleaned = codeInput.trim().toUpperCase();
+  if (!cleaned) return false;
+  if (cleaned === ADMIN_MASTER_SECRET) return true;
+
+  const list = loadAdminCodes();
+  const idx = list.findIndex((c) => c.code.toUpperCase() === cleaned && c.scope === scope && c.active);
+  if (idx === -1) return false;
+
+  const entry = list[idx]!;
+  if (entry.maxUses !== null && entry.usedCount >= entry.maxUses) return false;
+
+  if (consume) {
+    const updated = [...list];
+    updated[idx] = { ...entry, usedCount: entry.usedCount + 1 };
+    saveAdminCodes(updated);
+  }
+  return true;
+}
+
 // --- TYPES ET CONSTANTES DE SAUVEGARDE ---
 type SourceTabId = "image" | "text" | "library" | "custom" | "draw" | "vector_import";
 
@@ -546,6 +602,7 @@ type ProjectSnapshot = {
   activeLibraryId: LibraryMotifId | null;
   importedVectorName?: string | null;
   drawnBasePolys: Poly[];
+  bridges?: BridgeSegment[];
   drawMirrorX: boolean;
   drawMirrorY: boolean;
   drawSnapMm: number;
@@ -589,6 +646,10 @@ function App() {
   useEffect(() => {
     const saved = sessionStorage.getItem("lasermetal_code");
     if (!saved) return;
+    if (checkAndConsumeAdminCode(saved, "platform", false)) {
+      setIsUnlocked(true);
+      return;
+    }
     verifyPlatformCode({ data: { code: saved } })
       .then((r) => { if (r.ok) setIsUnlocked(true); else sessionStorage.removeItem("lasermetal_code"); })
       .catch(() => {});
@@ -601,6 +662,22 @@ function App() {
   const [exportCodeError, setExportCodeError] = useState<string | null>(null);
   const [rememberExportSession, setRememberExportSession] = useState(true);
   const [verifiedExportCode, setVerifiedExportCode] = useState<string | null>(null);
+
+  // --- PANNEAU ADMIN CODES INTÉGRÉ ---
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminAuthed, setAdminAuthed] = useState(false);
+  const [adminMasterInput, setAdminMasterInput] = useState("");
+  const [adminMasterError, setAdminMasterError] = useState<string | null>(null);
+  const [adminCodes, setAdminCodes] = useState<AdminManagedCode[]>([]);
+  const [newCodeScope, setNewCodeScope] = useState<"platform" | "export">("export");
+  const [newCodeLabel, setNewCodeLabel] = useState("");
+  const [newCodeCustomValue, setNewCodeCustomValue] = useState("");
+  const [newCodeMaxUses, setNewCodeMaxUses] = useState<number>(3);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAdminCodes(loadAdminCodes());
+  }, [adminModalOpen]);
 
   // --- NAVIGATION DU STUDIO ---
   const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
@@ -618,16 +695,19 @@ function App() {
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string | null>(null);
   const [hasHydratedSave, setHasHydratedSave] = useState(false);
 
-  // --- ÉTATS DESSIN, TRANSFORMATION & ARRAY (GRILLE / CERCLE) ---
+  // --- ÉTATS DESSIN, PONTS DE MAINTIEN, TRANSFORMATION & ARRAY ---
   const [drawTool, setDrawTool] = useState<DrawTool>("circle");
   const [drawnBasePolys, setDrawnBasePolys] = useState<Poly[]>([]);
+  const [bridges, setBridges] = useState<BridgeSegment[]>([]);
+  const [bridgeWidthMm, setBridgeWidthMm] = useState<number>(4);
+  const [bridgeStartPt, setBridgeStartPt] = useState<Pt | null>(null);
+
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
   const [transformMode, setTransformMode] = useState<TransformMode | null>(null);
   const [activeAngleHud, setActiveAngleHud] = useState<number | null>(null);
   const [cursorMm, setCursorMm] = useState<Pt | null>(null);
   const [showDrawGuides, setShowDrawGuides] = useState(true);
 
-  // Paramètres Répétition (Array)
   const [arrayType, setArrayType] = useState<"grid" | "circle">("grid");
   const [arrayCols, setArrayCols] = useState(3);
   const [arrayRows, setArrayRows] = useState(2);
@@ -726,6 +806,7 @@ function App() {
       activeLibraryId,
       importedVectorName,
       drawnBasePolys,
+      bridges,
       drawMirrorX,
       drawMirrorY,
       drawSnapMm,
@@ -772,6 +853,8 @@ function App() {
     setActiveLibraryId(s.activeLibraryId ?? null);
     setImportedVectorName(s.importedVectorName ?? null);
     setDrawnBasePolys(nextDrawn);
+    setBridges(s.bridges ?? []);
+    setBridgeStartPt(null);
     setSelectedIndices([]);
     setDraftPoly([]);
     setDrawMirrorX(nextMirrorX);
@@ -889,6 +972,7 @@ function App() {
     activeLibraryId,
     importedVectorName,
     drawnBasePolys,
+    bridges,
     drawMirrorX,
     drawMirrorY,
     drawSnapMm,
@@ -1014,6 +1098,8 @@ function App() {
     setActiveLibraryId(null);
     setImportedVectorName(null);
     setDrawnBasePolys([]);
+    setBridges([]);
+    setBridgeStartPt(null);
     setSelectedIndices([]);
     setDraftPoly([]);
     setTrace(null);
@@ -1030,13 +1116,15 @@ function App() {
 
   useEffect(() => {
     if (sourceTab !== "draw") return;
+    // En mode Pont de maintien, ne pas effacer un motif déjà chargé (ex. Texte, Catalogue, DXF)
+    if (drawTool === "bridge" && drawnBasePolys.length === 0 && trace) return;
     if (drawnBasePolys.length === 0) {
       setTrace(null);
       return;
     }
     const finalPolys = mirrorPolys(drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY);
     setTrace({ polys: finalPolys, w: innerDrawW, h: innerDrawH });
-  }, [sourceTab, drawnBasePolys, drawMirrorX, drawMirrorY, innerDrawW, innerDrawH]);
+  }, [sourceTab, drawTool, drawnBasePolys, drawMirrorX, drawMirrorY, innerDrawW, innerDrawH]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -1106,6 +1194,34 @@ function App() {
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair && !isDoubleLeaf ? angle : 0;
 
+  // Miroir automatique des ponts de maintien si symétrie X/Y active dans Dessiner
+  const effectiveBridges = useMemo(() => {
+    let list = [...bridges];
+    if (sourceTab === "draw" && drawMirrorX) {
+      list = [
+        ...list,
+        ...list.map((b) => ({
+          ...b,
+          id: `${b.id}_mx`,
+          p1: [innerDrawW - b.p1[0], b.p1[1]] as Pt,
+          p2: [innerDrawW - b.p2[0], b.p2[1]] as Pt,
+        })),
+      ];
+    }
+    if (sourceTab === "draw" && drawMirrorY) {
+      list = [
+        ...list,
+        ...list.map((b) => ({
+          ...b,
+          id: `${b.id}_my`,
+          p1: [b.p1[0], innerDrawH - b.p1[1]] as Pt,
+          p2: [b.p2[0], innerDrawH - b.p2[1]] as Pt,
+        })),
+      ];
+    }
+    return list;
+  }, [bridges, sourceTab, drawMirrorX, drawMirrorY, innerDrawW, innerDrawH]);
+
   const baseLayout = useMemo(
     () =>
       computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, {
@@ -1115,8 +1231,9 @@ function App() {
         mode,
         tileW,
         angleDeg: effAngle,
+        bridges: effectiveBridges,
       }),
-    [trace, leafW, leafH, margin, mode, tileW, effAngle],
+    [trace, leafW, leafH, margin, mode, tileW, effAngle, effectiveBridges],
   );
 
   const borderPolys = useMemo(
@@ -1135,6 +1252,11 @@ function App() {
   const rightLeafCuts = useMemo(
     () => (isDoubleLeaf ? mirrorPolysHorizontal(leftLeafLayout.cuts, leafW) : []),
     [isDoubleLeaf, leftLeafLayout.cuts, leafW],
+  );
+
+  const rightLeafBridgePolys = useMemo(
+    () => (isDoubleLeaf ? mirrorPolysHorizontal(leftLeafLayout.bridgePolys, leafW) : []),
+    [isDoubleLeaf, leftLeafLayout.bridgePolys, leafW],
   );
 
   const leafMultiplier = isDoubleLeaf ? 2 : 1;
@@ -1177,10 +1299,10 @@ function App() {
     setBusy(null);
   }
 
-  // --- GESTIONNAIRES DE DESSIN, REDIMENSIONNEMENT & ROTATION DIRECTS ---
+  // --- GESTIONNAIRES DE DESSIN, PONT DE MAINTIEN, REDIMENSIONNEMENT & ROTATION ---
   function snapInnerPt(rawInner: Pt): Pt {
     let [x, y] = rawInner;
-    if (drawSnapMm > 0) {
+    if (drawSnapMm > 0 && drawTool !== "bridge") {
       x = Math.round(x / drawSnapMm) * drawSnapMm;
       y = Math.round(y / drawSnapMm) * drawSnapMm;
     }
@@ -1225,7 +1347,6 @@ function App() {
       return;
     }
 
-    // Coin opposé fixe (anchor) pour le redimensionnement
     const anchorMap: Record<"nw" | "ne" | "se" | "sw", Pt> = {
       nw: [b.maxX, b.maxY],
       ne: [b.minX, b.maxY],
@@ -1243,6 +1364,30 @@ function App() {
   function onCanvasDrawDown(sheetPt: Pt, shiftKey: boolean) {
     const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
     const pt = snapInnerPt(rawInner);
+
+    // Outil Pont de maintien (Bridge Tool) : fonctionne sur tout motif
+    if (drawTool === "bridge") {
+      if (!bridgeStartPt) {
+        setBridgeStartPt(pt);
+        setDragCurrentPt(pt);
+      } else {
+        if (Math.hypot(pt[0] - bridgeStartPt[0], pt[1] - bridgeStartPt[1]) >= 4) {
+          setBridges((prev) => [
+            ...prev,
+            {
+              id: `br_${Date.now()}`,
+              p1: bridgeStartPt,
+              p2: pt,
+              widthMm: bridgeWidthMm,
+            },
+          ]);
+        }
+        setBridgeStartPt(null);
+        setDragCurrentPt(null);
+      }
+      return;
+    }
+
     setActiveCustomId(null);
     setActiveLibraryId(null);
     setImportedVectorName(null);
@@ -1293,6 +1438,11 @@ function App() {
     const pt = snapInnerPt(rawInner);
     setCursorMm([Math.round(pt[0]), Math.round(pt[1])]);
 
+    if (drawTool === "bridge") {
+      if (bridgeStartPt) setDragCurrentPt(pt);
+      return;
+    }
+
     if (drawTool === "select" && transformMode) {
       const selSet = new Set(selectedIndices);
       if (selSet.size === 0) return;
@@ -1318,7 +1468,6 @@ function App() {
       if (transformMode.kind === "rotate") {
         const curAngle = Math.atan2(rawInner[1] - transformMode.center[1], rawInner[0] - transformMode.center[0]);
         let delta = curAngle - transformMode.startAngle;
-        // Aimantation tous les 15° si Shift maintenu
         if (shiftKey) {
           const stepRad = (15 * Math.PI) / 180;
           delta = Math.round(delta / stepRad) * stepRad;
@@ -1388,6 +1537,8 @@ function App() {
   }
 
   function onCanvasDrawUp() {
+    if (drawTool === "bridge") return;
+
     if (drawTool === "select") {
       setTransformMode(null);
       setActiveAngleHud(null);
@@ -1483,7 +1634,7 @@ function App() {
       const rows = Math.max(1, Math.min(30, arrayRows));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          if (r === 0 && c === 0) continue; // Conserver l'original en (0,0)
+          if (r === 0 && c === 0) continue;
           const dx = c * arrayGapX;
           const dy = r * arrayGapY;
           for (const poly of sourcePolys) {
@@ -1505,7 +1656,6 @@ function App() {
       for (let i = 0; i < count; i++) {
         const angleRad = (i / count) * Math.PI * 2;
         if (arrayCircleCenterSheet) {
-          // Placer les copies sur le cercle de rayon R autour du centre de la tôle
           const targetCx = center[0] + Math.cos(angleRad - Math.PI / 2) * arrayCircleRadius;
           const targetCy = center[1] + Math.sin(angleRad - Math.PI / 2) * arrayCircleRadius;
           const dx = targetCx - b.cx;
@@ -1536,7 +1686,6 @@ function App() {
     if (generated.length === 0) return;
 
     setDrawnBasePolys((prev) => {
-      // Si couronne centrée sur la tôle, remplacer l'élément source excentré par la couronne complète
       if (arrayType === "circle" && arrayCircleCenterSheet) {
         const selSet = new Set(selectedIndices);
         const remaining = prev.filter((_, idx) => !selSet.has(idx));
@@ -1553,6 +1702,15 @@ function App() {
   }
 
   function undoLastDrawnShape() {
+    if (bridgeStartPt) {
+      setBridgeStartPt(null);
+      setDragCurrentPt(null);
+      return;
+    }
+    if (drawTool === "bridge" && bridges.length > 0) {
+      setBridges((prev) => prev.slice(0, -1));
+      return;
+    }
     if (draftPoly.length > 0) {
       setDraftPoly([]);
       setDragCurrentPt(null);
@@ -1566,14 +1724,78 @@ function App() {
     setDraftPoly([]);
     setDragStartPt(null);
     setDragCurrentPt(null);
+    setBridgeStartPt(null);
+    setBridges([]);
     setDrawnBasePolys([]);
     setSelectedIndices([]);
     setTrace(null);
   }
 
+  // --- FONCTIONS ADMIN CODES ---
+  function handleAdminUnlock(e: React.FormEvent) {
+    e.preventDefault();
+    if (adminMasterInput.trim().toUpperCase() === ADMIN_MASTER_SECRET) {
+      setAdminAuthed(true);
+      setAdminMasterError(null);
+      setAdminMasterInput("");
+      setAdminCodes(loadAdminCodes());
+    } else {
+      setAdminMasterError("Code maître administrateur incorrect.");
+    }
+  }
+
+  function createNewAdminCode(e: React.FormEvent) {
+    e.preventDefault();
+    const randomPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+    const prefix = newCodeScope === "platform" ? "AHT-ACC" : "AHT-DXF";
+    const finalCode = (newCodeCustomValue.trim() || `${prefix}-${randomPart}`).toUpperCase();
+
+    const entry: AdminManagedCode = {
+      id: `code_${Date.now()}`,
+      code: finalCode,
+      scope: newCodeScope,
+      label: newCodeLabel.trim() || (newCodeScope === "platform" ? "Accès Atelier / Client" : "Pack Téléchargement DXF"),
+      maxUses: newCodeMaxUses > 0 ? newCodeMaxUses : null,
+      usedCount: 0,
+      active: true,
+      createdAt: new Date().toLocaleDateString("fr-FR"),
+    };
+
+    const updated = [entry, ...adminCodes];
+    setAdminCodes(updated);
+    saveAdminCodes(updated);
+    setNewCodeLabel("");
+    setNewCodeCustomValue("");
+  }
+
+  function toggleAdminCodeActive(id: string) {
+    const updated = adminCodes.map((c) => (c.id === id ? { ...c, active: !c.active } : c));
+    setAdminCodes(updated);
+    saveAdminCodes(updated);
+  }
+
+  function deleteAdminCode(id: string) {
+    const updated = adminCodes.filter((c) => c.id !== id);
+    setAdminCodes(updated);
+    saveAdminCodes(updated);
+  }
+
+  function copyCodeText(entry: AdminManagedCode) {
+    navigator.clipboard?.writeText(entry.code);
+    setCopiedCodeId(entry.id);
+    setTimeout(() => setCopiedCodeId(null), 1500);
+  }
+
   async function handlePlatformLogin(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = loginCode.trim().toUpperCase();
+    if (checkAndConsumeAdminCode(cleaned, "platform", true)) {
+      sessionStorage.setItem("lasermetal_code", cleaned);
+      setIsUnlocked(true);
+      setLoginError(null);
+      setLoginCode("");
+      return;
+    }
     const r = await verifyPlatformCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
     if (r.ok) {
       sessionStorage.setItem("lasermetal_code", cleaned);
@@ -1581,7 +1803,7 @@ function App() {
       setLoginError(null);
       setLoginCode("");
     } else {
-      setLoginError("Code d'accès invalide. Contactez l'administrateur AHT Design.");
+      setLoginError("Code d'accès invalide ou quota épuisé. Contactez l'administrateur AHT Design.");
     }
   }
 
@@ -1597,31 +1819,61 @@ function App() {
       if (isDoubleLeaf) {
         download(
           `${name}_Vantail_Gauche.dxf`,
-          toDXF(leftLeafLayout.outer, leftLeafLayout.cuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+          toDXF(
+            leftLeafLayout.outer,
+            leftLeafLayout.cuts,
+            leftLeafLayout.totalH,
+            leftLeafLayout.floatingIndices,
+            leftLeafLayout.bridgePolys,
+          ),
           "application/dxf",
         );
         setTimeout(() => {
           download(
             `${name}_Vantail_Droit.dxf`,
-            toDXF(leftLeafLayout.outer, rightLeafCuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+            toDXF(
+              leftLeafLayout.outer,
+              rightLeafCuts,
+              leftLeafLayout.totalH,
+              leftLeafLayout.floatingIndices,
+              rightLeafBridgePolys,
+            ),
             "application/dxf",
           );
         }, 300);
       } else {
         download(
           `${name}.dxf`,
-          toDXF(leftLeafLayout.outer, leftLeafLayout.cuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+          toDXF(
+            leftLeafLayout.outer,
+            leftLeafLayout.cuts,
+            leftLeafLayout.totalH,
+            leftLeafLayout.floatingIndices,
+            leftLeafLayout.bridgePolys,
+          ),
           "application/dxf",
         );
       }
     } else if (target === "svg") {
       if (isDoubleLeaf) {
-        download(`${name}_Vantail_Gauche.svg`, toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+        download(
+          `${name}_Vantail_Gauche.svg`,
+          toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH, leftLeafLayout.bridgePolys),
+          "image/svg+xml",
+        );
         setTimeout(() => {
-          download(`${name}_Vantail_Droit.svg`, toSVG(leftLeafLayout.outer, rightLeafCuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+          download(
+            `${name}_Vantail_Droit.svg`,
+            toSVG(leftLeafLayout.outer, rightLeafCuts, leafW, leftLeafLayout.totalH, rightLeafBridgePolys),
+            "image/svg+xml",
+          );
         }, 300);
       } else {
-        download(`${name}.svg`, toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+        download(
+          `${name}.svg`,
+          toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH, leftLeafLayout.bridgePolys),
+          "image/svg+xml",
+        );
       }
     } else if (target === "pdf") {
       openQuotePDF();
@@ -1642,9 +1894,22 @@ function App() {
   async function confirmProtectedExport(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = exportCodeInput.trim().toUpperCase();
+
+    if (checkAndConsumeAdminCode(cleaned, "export", true)) {
+      if (rememberExportSession) {
+        setVerifiedExportCode(cleaned);
+      }
+      const target = pendingExport;
+      setPendingExport(null);
+      setExportCodeInput("");
+      setExportCodeError(null);
+      if (target) executeExport(target);
+      return;
+    }
+
     const r = await verifyExportCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
     if (!r.ok) {
-      setExportCodeError("Code de téléchargement incorrect.");
+      setExportCodeError("Code de téléchargement incorrect ou quota épuisé.");
       return;
     }
     if (rememberExportSession) {
@@ -1812,11 +2077,13 @@ function App() {
   <g fill="none" stroke-width="1.2">
     <path stroke="#0f172a" d="${polyToPath(leftLeafLayout.outer)}"/>
     <path stroke="#ea580c" d="${leftLeafLayout.cuts.map(polyToPath).join("")}"/>
+    <path stroke="#16a34a" d="${leftLeafLayout.bridgePolys.map(polyToPath).join("")}"/>
     ${
       isDoubleLeaf
         ? `<g transform="translate(${rightOffset}, 0)">
             <path stroke="#0f172a" d="${polyToPath(leftLeafLayout.outer)}"/>
             <path stroke="#ea580c" d="${rightLeafCuts.map(polyToPath).join("")}"/>
+            <path stroke="#16a34a" d="${rightLeafBridgePolys.map(polyToPath).join("")}"/>
           </g>`
         : ""
     }
@@ -1933,9 +2200,19 @@ function App() {
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
   const previewDragPoly = useMemo(() => {
-    if (!dragStartPt || !dragCurrentPt || drawTool === "polygon" || drawTool === "freehand" || drawTool === "select") return null;
+    if (!dragStartPt || !dragCurrentPt || drawTool === "polygon" || drawTool === "freehand" || drawTool === "select" || drawTool === "bridge") return null;
     return buildShapePoly(drawTool, dragStartPt, dragCurrentPt);
   }, [drawTool, dragStartPt, dragCurrentPt]);
+
+  const previewBridgePoly = useMemo(() => {
+    if (drawTool !== "bridge" || !bridgeStartPt || !dragCurrentPt) return null;
+    return bridgeToRectPoly({
+      id: "draft_bridge",
+      p1: bridgeStartPt,
+      p2: dragCurrentPt,
+      widthMm: bridgeWidthMm,
+    });
+  }, [drawTool, bridgeStartPt, dragCurrentPt, bridgeWidthMm]);
 
   const isDirectDrawActive = studioStep === "motif" && sourceTab === "draw" && !clientShowcaseMode;
 
@@ -1998,6 +2275,188 @@ function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-100 font-sans text-slate-900">
+      {/* --- FENÊTRE MODALE : PANNEAU ADMIN CODES --- */}
+      {adminModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black uppercase tracking-wider text-slate-900">
+                  Administration des Codes d'Accès & Export
+                </h2>
+                <p className="font-mono text-[11px] text-slate-500">
+                  Générez et contrôlez vos codes clients et partenaires directement depuis le studio
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+
+            {!adminAuthed ? (
+              <form onSubmit={handleAdminUnlock} className="space-y-3.5 py-2">
+                <label className="block font-mono text-xs font-bold text-slate-700">
+                  Saisissez votre code maître administrateur :
+                </label>
+                <input
+                  type="password"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-center font-mono text-base tracking-widest text-slate-900 uppercase outline-none focus:border-orange-500 focus:bg-white"
+                  placeholder="CODE MAÎTRE"
+                  value={adminMasterInput}
+                  onChange={(e) => setAdminMasterInput(e.target.value)}
+                  autoFocus
+                />
+                {adminMasterError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {adminMasterError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-orange-600"
+                >
+                  Déverrouiller le panneau Admin
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-4">
+                {/* Formulaire de création rapide de code */}
+                <form onSubmit={createNewAdminCode} className="grid grid-cols-1 gap-2.5 rounded-xl border border-orange-200 bg-orange-50/60 p-3.5 sm:grid-cols-12">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Type de code</label>
+                    <select
+                      value={newCodeScope}
+                      onChange={(e) => setNewCodeScope(e.target.value as "platform" | "export")}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-900"
+                    >
+                      <option value="export">Export DXF / PDF</option>
+                      <option value="platform">Accès Plateforme</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Client / Note</label>
+                    <input
+                      value={newCodeLabel}
+                      onChange={(e) => setNewCodeLabel(e.target.value)}
+                      placeholder="Ex: Atelier Thiès"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Code (auto si vide)</label>
+                    <input
+                      value={newCodeCustomValue}
+                      onChange={(e) => setNewCodeCustomValue(e.target.value)}
+                      placeholder="AUTO"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase text-slate-900"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Quota</label>
+                    <select
+                      value={newCodeMaxUses}
+                      onChange={(e) => setNewCodeMaxUses(+e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs font-bold text-slate-900"
+                    >
+                      <option value={1}>1 fois</option>
+                      <option value={3}>3 fois</option>
+                      <option value={10}>10 fois</option>
+                      <option value={0}>Illimité</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-12">
+                    <button
+                      type="submit"
+                      className="w-full rounded-xl bg-orange-600 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-500"
+                    >
+                      + Générer un nouveau code
+                    </button>
+                  </div>
+                </form>
+
+                {/* Liste des codes créés */}
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {adminCodes.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500">
+                      Aucun code personnalisé généré pour le moment.
+                    </p>
+                  ) : (
+                    adminCodes.map((item) => {
+                      const exhausted = item.maxUses !== null && item.usedCount >= item.maxUses;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs ${
+                            !item.active || exhausted
+                              ? "border-slate-200 bg-slate-100 opacity-70"
+                              : "border-slate-200 bg-white"
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-black tracking-wider text-slate-900">{item.code}</span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  item.scope === "platform"
+                                    ? "bg-blue-100 text-blue-800"
+                                    : "bg-orange-100 text-orange-800"
+                                }`}
+                              >
+                                {item.scope === "platform" ? "Accès Studio" : "Export DXF"}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                              {item.label} · Utilisations :{" "}
+                              <strong>
+                                {item.usedCount} / {item.maxUses === null ? "∞" : item.maxUses}
+                              </strong>{" "}
+                              · Créé le {item.createdAt}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => copyCodeText(item)}
+                              className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              {copiedCodeId === item.id ? "Copié ✓" : "Copier"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleAdminCodeActive(item.id)}
+                              className={`rounded-lg px-2.5 py-1 font-bold ${
+                                item.active
+                                  ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border border-amber-200 bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {item.active ? "Actif" : "Suspendu"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteAdminCode(item.id)}
+                              className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-red-600 hover:bg-red-100"
+                              title="Supprimer ce code"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* --- FENÊTRE MODALE : MES PROJETS & SAUVEGARDE --- */}
       {projectsModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
@@ -2237,8 +2696,15 @@ function App() {
           <span>Poids net : <strong className="text-orange-600">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
 
-        {/* Boutons Projets & Exportation */}
-        <div className="flex items-center gap-2">
+        {/* Boutons Admin, Projets & Exportation */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
+            onClick={() => setAdminModalOpen(true)}
+            title="Gérer les codes d'accès et de téléchargement"
+          >
+            Admin Codes
+          </button>
           <button
             className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:border-orange-400 hover:bg-orange-50"
             onClick={() => setProjectsModalOpen(true)}
@@ -2267,7 +2733,7 @@ function App() {
             {isDoubleLeaf ? "Export 2 DXF 1:1" : "Export DXF 1:1"}
           </button>
           <button
-            className="ml-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
             onClick={handlePlatformLogout}
             title="Verrouiller la plateforme"
           >
@@ -2400,7 +2866,7 @@ function App() {
                     </div>
                   )}
 
-                  {/* --- PALETTE D'OUTILS : DESSINER, REDIMENSIONNER, PIVOTER & ARRAY --- */}
+                  {/* --- PALETTE D'OUTILS : DESSINER, PONTS DE MAINTIEN, REDIMENSIONNER, PIVOTER & ARRAY --- */}
                   {sourceTab === "draw" && (
                     <div className="space-y-3 text-xs">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
@@ -2416,6 +2882,7 @@ function App() {
                         <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
                           {[
                             { id: "select", label: "↖ Sélection / Taille / Rotation" },
+                            { id: "bridge", label: "⊣ Pont de maintien" },
                             { id: "circle", label: "◯ Cercle" },
                             { id: "rect", label: "▭ Rectangle" },
                             { id: "diamond", label: "◇ Losange" },
@@ -2425,14 +2892,19 @@ function App() {
                           ].map((t) => (
                             <button
                               key={t.id}
-                              onClick={() => { setDrawTool(t.id as DrawTool); setDraftPoly([]); setDragStartPt(null); }}
+                              onClick={() => {
+                                setDrawTool(t.id as DrawTool);
+                                setDraftPoly([]);
+                                setDragStartPt(null);
+                                setBridgeStartPt(null);
+                              }}
                               className={`rounded-lg px-2.5 py-2 text-left text-[11px] font-bold transition ${
-                                t.id === "select" ? "col-span-2" : ""
-                              } ${
                                 drawTool === t.id
                                   ? t.id === "select"
                                     ? "bg-blue-600 text-white shadow-xs"
-                                    : "bg-orange-600 text-white shadow-xs"
+                                    : t.id === "bridge"
+                                      ? "bg-emerald-600 text-white shadow-xs"
+                                      : "bg-orange-600 text-white shadow-xs"
                                   : "bg-white text-slate-700 hover:bg-slate-50"
                               }`}
                             >
@@ -2441,6 +2913,55 @@ function App() {
                           ))}
                         </div>
                       </div>
+
+                      {/* Panneau dédié à l'outil Pont de maintien (Bridge Tool) */}
+                      {drawTool === "bridge" && (
+                        <div className="space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                              Ponts de maintien ({bridges.length})
+                            </span>
+                            {bridgeStartPt && (
+                              <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                Cliquez le 2ᵉ point
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-emerald-800">
+                            Cliquez un point sur la tôle puis un point sur l'îlot flottant (rouge) pour créer un pont de matière.
+                          </p>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="font-semibold text-emerald-900">Largeur du pont :</span>
+                            <div className="flex gap-1">
+                              {[3, 4, 5, 8].map((bw) => (
+                                <button
+                                  key={bw}
+                                  type="button"
+                                  onClick={() => setBridgeWidthMm(bw)}
+                                  className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                    bridgeWidthMm === bw
+                                      ? "bg-emerald-700 text-white"
+                                      : "border border-emerald-300 bg-white text-emerald-800"
+                                  }`}
+                                >
+                                  {bw}mm
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {bridges.length > 0 && (
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setBridges([])}
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                Supprimer tous les ponts ({bridges.length})
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {drawTool === "polygon" && draftPoly.length >= 3 && (
                         <button
@@ -2452,7 +2973,7 @@ function App() {
                         </button>
                       )}
 
-                      {/* Actions sur sélection (poignées d'angle & rotation) */}
+                      {/* Actions sur sélection */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -2659,7 +3180,7 @@ function App() {
                         <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-2">
                           <button
                             type="button"
-                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0}
+                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0 && bridges.length === 0}
                             onClick={undoLastDrawnShape}
                             className="rounded-lg border border-slate-300 bg-white py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                           >
@@ -2667,7 +3188,7 @@ function App() {
                           </button>
                           <button
                             type="button"
-                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0}
+                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0 && bridges.length === 0}
                             onClick={clearAllDrawnShapes}
                             className="rounded-lg border border-red-200 bg-red-50 py-1.5 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
                           >
@@ -3117,11 +3638,24 @@ function App() {
                       {leftLeafLayout.floatingIndices.length > 0 ? (
                         <div className="space-y-1.5">
                           <div className="font-bold">⚠ {leftLeafLayout.floatingIndices.length} pièce(s) flottante(s) par vantail</div>
-                          <p className="text-[11px]">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
-                          <label className="flex cursor-pointer items-center gap-2 pt-1 font-medium">
-                            <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-600" />
-                            <span>Surligner en rouge sur le plan</span>
-                          </label>
+                          <p className="text-[11px]">Utilisez l'outil <strong>⊣ Pont de maintien</strong> dans l'étape 1 pour rattacher ces îlots.</p>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <label className="flex cursor-pointer items-center gap-2 font-medium">
+                              <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-600" />
+                              <span>Surligner en rouge</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStudioStep("motif");
+                                setSourceTab("draw");
+                                setDrawTool("bridge");
+                              }}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+                            >
+                              Poser un pont →
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante.</div>
@@ -3286,6 +3820,7 @@ function App() {
               isDoubleLeaf={isDoubleLeaf}
               centerGapMm={centerGapMm}
               rightLeafCuts={rightLeafCuts}
+              rightLeafBridgePolys={rightLeafBridgePolys}
               margin={margin}
               zoom={previewZoom}
               onZoomChange={setPreviewZoom}
@@ -3303,6 +3838,8 @@ function App() {
                       draftPoly,
                       dragCurrentPt,
                       previewDragPoly,
+                      previewBridgePoly,
+                      bridgeStartPt,
                       mirrorX: drawMirrorX,
                       mirrorY: drawMirrorY,
                       showGuides: showDrawGuides,
@@ -3327,7 +3864,7 @@ function App() {
               </div>
             )}
 
-            {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && (
+            {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && drawTool !== "bridge" && (
               <div className="pointer-events-none absolute inset-x-4 top-6 text-center">
                 <span className="inline-block rounded-full border border-orange-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
                   Tracez sur la tôle · En mode Sélection : poignées d'angle = taille · poignée verte = rotation
@@ -3348,7 +3885,7 @@ function App() {
               </div>
               <span className="hidden text-slate-400 sm:inline">
                 {isDirectDrawActive
-                  ? "Clic gauche : tracer / redimensionner / pivoter · Clic droit ou molette : naviguer"
+                  ? "Clic gauche : tracer / pont / redimensionner · Clic droit ou molette : naviguer"
                   : "Molette : zoomer · Glisser : déplacer"}
               </span>
             </div>
@@ -3375,6 +3912,8 @@ type DirectDrawProps = {
   draftPoly: Poly;
   dragCurrentPt: Pt | null;
   previewDragPoly: Poly | null;
+  previewBridgePoly: Poly | null;
+  bridgeStartPt: Pt | null;
   mirrorX: boolean;
   mirrorY: boolean;
   showGuides: boolean;
@@ -3393,6 +3932,7 @@ function Preview({
   isDoubleLeaf,
   centerGapMm,
   rightLeafCuts,
+  rightLeafBridgePolys,
   margin,
   zoom,
   onZoomChange,
@@ -3410,6 +3950,7 @@ function Preview({
   isDoubleLeaf: boolean;
   centerGapMm: number;
   rightLeafCuts: Poly[];
+  rightLeafBridgePolys: Poly[];
   margin: number;
   zoom: number;
   onZoomChange: (z: number) => void;
@@ -3520,7 +4061,6 @@ function Preview({
   const majorY: number[] = [];
   for (let y = 100; y < innerH; y += 100) majorY.push(y);
 
-  // Boîte englobante globale de la sélection pour afficher les poignées de redimensionnement & rotation
   const selectedGroupBounds = useMemo(() => {
     if (!directDraw || directDraw.selectedIndices.length === 0) return null;
     const selPolys = directDraw.selectedIndices
@@ -3579,6 +4119,16 @@ function Preview({
           />
         );
       })}
+      {/* Ponts de maintien fusionnés en métal sur le vantail gauche */}
+      {layout.bridgePolys.map((bp, idx) => (
+        <path
+          key={`br-l-${idx}`}
+          d={polyToPath(bp)}
+          fill="url(#metalGrad)"
+          stroke="#22c55e"
+          strokeWidth={sw * 1.2}
+        />
+      ))}
       {margin > 0 && (
         <path
           d={polyToPath(layout.inner)}
@@ -3613,6 +4163,15 @@ function Preview({
               />
             );
           })}
+          {rightLeafBridgePolys.map((bp, idx) => (
+            <path
+              key={`br-r-${idx}`}
+              d={polyToPath(bp)}
+              fill="url(#metalGrad)"
+              stroke="#22c55e"
+              strokeWidth={sw * 1.2}
+            />
+          ))}
           {margin > 0 && (
             <path
               d={polyToPath(layout.inner)}
@@ -3626,7 +4185,7 @@ function Preview({
         </g>
       )}
 
-      {/* --- CALQUE INTERACTIF DE DESSIN, REDIMENSIONNEMENT & ROTATION --- */}
+      {/* --- CALQUE INTERACTIF DE DESSIN, PONTS, REDIMENSIONNEMENT & ROTATION --- */}
       {directDraw && (
         <g transform={`translate(${margin}, ${margin})`}>
           <g className="pointer-events-none">
@@ -3669,6 +4228,26 @@ function Preview({
                   strokeDasharray={`${s * 0.01} ${s * 0.006}`}
                 />
               </g>
+            )}
+
+            {/* Aperçu du pont de maintien en cours de pose */}
+            {directDraw.previewBridgePoly && (
+              <path
+                d={polyToPath(directDraw.previewBridgePoly)}
+                fill="rgba(34,197,94,0.45)"
+                stroke="#22c55e"
+                strokeWidth={sw * 1.6}
+              />
+            )}
+            {directDraw.bridgeStartPt && (
+              <circle
+                cx={directDraw.bridgeStartPt[0]}
+                cy={directDraw.bridgeStartPt[1]}
+                r={sw * 4}
+                fill="#22c55e"
+                stroke="#ffffff"
+                strokeWidth={sw * 1.2}
+              />
             )}
 
             {/* Surlignage bleu des formes sélectionnées */}
@@ -3728,7 +4307,6 @@ function Preview({
           {/* POIGNÉES INTERACTIVES DE REDIMENSIONNEMENT (4 ANGLES) & ROTATION (CERCLE VERT) */}
           {directDraw.tool === "select" && selectedGroupBounds && (
             <g>
-              {/* Cadre englobant pointillé */}
               <rect
                 x={selectedGroupBounds.minX}
                 y={selectedGroupBounds.minY}
@@ -3740,7 +4318,6 @@ function Preview({
                 strokeDasharray={`${s * 0.007} ${s * 0.004}`}
                 className="pointer-events-none"
               />
-              {/* Tige vers la poignée de rotation */}
               <line
                 x1={selectedGroupBounds.cx}
                 y1={selectedGroupBounds.minY}
@@ -3750,7 +4327,6 @@ function Preview({
                 strokeWidth={sw * 1.3}
                 className="pointer-events-none"
               />
-              {/* Dimensions en direct */}
               <text
                 x={selectedGroupBounds.cx}
                 y={selectedGroupBounds.maxY + fs * 1.05}
@@ -3764,7 +4340,6 @@ function Preview({
                 {Math.round(selectedGroupBounds.w)} × {Math.round(selectedGroupBounds.h)} mm
               </text>
 
-              {/* Poignée de rotation (cercle vert en haut) */}
               <circle
                 cx={selectedGroupBounds.cx}
                 cy={selectedGroupBounds.minY - handleR * 3.2}
@@ -3780,7 +4355,6 @@ function Preview({
                 }}
               />
 
-              {/* 4 Poignées d'angle pour redimensionner */}
               {(
                 [
                   { id: "nw", x: selectedGroupBounds.minX, y: selectedGroupBounds.minY, cursor: "nwse-resize" },
