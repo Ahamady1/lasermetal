@@ -9,6 +9,7 @@ import {
   generateCustomSizedMotif,
   generateLibraryMotif,
   generateStencilTextPolys,
+  polyArea,
   polyToPath,
   sheetStats,
   toDXF,
@@ -243,6 +244,78 @@ function buildDecorativeBorderPolys(
   return polys;
 }
 
+type DrawTool = "freehand" | "polygon" | "circle" | "rect" | "diamond" | "star";
+
+function buildShapePoly(tool: DrawTool, p0: Pt, p1: Pt): Poly {
+  const [x0, y0] = p0;
+  const [x1, y1] = p1;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const rx = (maxX - minX) / 2;
+  const ry = (maxY - minY) / 2;
+
+  if (tool === "rect") {
+    return [
+      [minX, minY],
+      [maxX, minY],
+      [maxX, maxY],
+      [minX, maxY],
+    ];
+  }
+  if (tool === "diamond") {
+    return [
+      [cx, minY],
+      [maxX, cy],
+      [cx, maxY],
+      [minX, cy],
+    ];
+  }
+  if (tool === "circle") {
+    const r = Math.hypot(x1 - x0, y1 - y0);
+    const pts: Poly = [];
+    const segs = 36;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push([x0 + Math.cos(a) * r, y0 + Math.sin(a) * r]);
+    }
+    return pts;
+  }
+  if (tool === "star") {
+    const rOut = Math.hypot(x1 - x0, y1 - y0);
+    const rIn = rOut * 0.42;
+    const pts: Poly = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      const r = i % 2 === 0 ? rOut : rIn;
+      pts.push([x0 + Math.cos(a) * r, y0 + Math.sin(a) * r]);
+    }
+    return pts;
+  }
+  return [
+    [cx - rx, cy - ry],
+    [cx + rx, cy - ry],
+    [cx + rx, cy + ry],
+    [cx - rx, cy + ry],
+  ];
+}
+
+function mirrorPolys(basePolys: Poly[], areaW: number, areaH: number, mirrorX: boolean, mirrorY: boolean): Poly[] {
+  let out: Poly[] = basePolys.map((p) => p.map(([x, y]) => [x, y] as Pt));
+  if (mirrorX) {
+    const mirrored = out.map((p) => [...p].reverse().map(([x, y]) => [areaW - x, y] as Pt));
+    out = [...out, ...mirrored];
+  }
+  if (mirrorY) {
+    const mirrored = out.map((p) => [...p].reverse().map(([x, y]) => [x, areaH - y] as Pt));
+    out = [...out, ...mirrored];
+  }
+  return out;
+}
+
 function App() {
   // --- SÉCURITÉ & CODES D'ACCÈS ---
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -264,10 +337,21 @@ function App() {
 
   // --- NAVIGATION DU STUDIO ---
   const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
-  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("custom");
+  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom" | "draw">("custom");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
   const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
+
+  // --- ÉTATS DESSIN PERSONNALISÉ (CANVAS VECTORIEL) ---
+  const [drawTool, setDrawTool] = useState<DrawTool>("circle");
+  const [drawnBasePolys, setDrawnBasePolys] = useState<Poly[]>([]);
+  const [draftPoly, setDraftPoly] = useState<Poly>([]);
+  const [dragStartPt, setDragStartPt] = useState<Pt | null>(null);
+  const [dragCurrentPt, setDragCurrentPt] = useState<Pt | null>(null);
+  const [drawMirrorX, setDrawMirrorX] = useState(true);
+  const [drawMirrorY, setDrawMirrorY] = useState(false);
+  const [drawSnapMm, setDrawSnapMm] = useState<number>(10);
+  const drawSvgRef = useRef<SVGSVGElement | null>(null);
 
   // --- ÉTATS IMAGE / VECTORISATION ---
   const [source, setSource] = useState<string | null>(null);
@@ -303,12 +387,24 @@ function App() {
   const [thick, setThick] = useState<number>(2);
   const [machineType, setMachineType] = useState<"laser" | "plasma">("laser");
 
+  const innerDrawW = Math.max(200, w - 2 * margin);
+  const innerDrawH = Math.max(200, h - 2 * margin);
+
   useEffect(() => {
     if (!activeCustomId) return;
-    const iw = Math.max(200, w - 2 * margin);
-    const ih = Math.max(200, h - 2 * margin);
-    setTrace(generateCustomSizedMotif(activeCustomId, iw, ih, { kickplateMm }));
-  }, [activeCustomId, w, h, margin, kickplateMm]);
+    setTrace(generateCustomSizedMotif(activeCustomId, innerDrawW, innerDrawH, { kickplateMm }));
+  }, [activeCustomId, innerDrawW, innerDrawH, kickplateMm]);
+
+  // Synchroniser le dessin personnalisé vers le plan CAO 1:1
+  useEffect(() => {
+    if (sourceTab !== "draw") return;
+    if (drawnBasePolys.length === 0) {
+      setTrace(null);
+      return;
+    }
+    const finalPolys = mirrorPolys(drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY);
+    setTrace({ polys: finalPolys, w: innerDrawW, h: innerDrawH });
+  }, [sourceTab, drawnBasePolys, drawMirrorX, drawMirrorY, innerDrawW, innerDrawH]);
 
   useEffect(() => {
     const src = rectified ?? source;
@@ -361,7 +457,7 @@ function App() {
     return () => { cancelled = true; };
   }, [source, rectified, threshold, invert, symH, symV, sourceTab]);
 
-  // --- DEVIS & APERÇU (MODE CLAIR PAR DÉFAUT) ---
+  // --- DEVIS & APERÇU ---
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
   const [workshopName, setWorkshopName] = useState("AHT DESIGN — Atelier Tôlerie & CNC");
@@ -399,6 +495,124 @@ function App() {
   const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
   const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
+
+  // --- FONCTIONS DESSIN INTERACTIF ---
+  function toDrawCoords(e: React.PointerEvent<SVGSVGElement>): Pt | null {
+    if (!drawSvgRef.current) return null;
+    const rect = drawSvgRef.current.getBoundingClientRect();
+    let x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * innerDrawW;
+    let y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * innerDrawH;
+    if (drawSnapMm > 0) {
+      x = Math.round(x / drawSnapMm) * drawSnapMm;
+      y = Math.round(y / drawSnapMm) * drawSnapMm;
+    }
+    x = Math.max(4, Math.min(innerDrawW - 4, x));
+    y = Math.max(4, Math.min(innerDrawH - 4, y));
+    return [x, y];
+  }
+
+  function handleDrawPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+    const pt = toDrawCoords(e);
+    if (!pt) return;
+    setActiveCustomId(null);
+    setActiveLibraryId(null);
+    setMode("fit");
+
+    if (drawTool === "polygon") {
+      if (draftPoly.length >= 3) {
+        const first = draftPoly[0]!;
+        if (Math.hypot(pt[0] - first[0], pt[1] - first[1]) < Math.max(20, innerDrawW * 0.03)) {
+          closeDraftPolygon();
+          return;
+        }
+      }
+      setDraftPoly((prev) => [...prev, pt]);
+      setDragCurrentPt(pt);
+      return;
+    }
+
+    if (drawTool === "freehand") {
+      setDraftPoly([pt]);
+      setDragStartPt(pt);
+      return;
+    }
+
+    setDragStartPt(pt);
+    setDragCurrentPt(pt);
+  }
+
+  function handleDrawPointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    const pt = toDrawCoords(e);
+    if (!pt) return;
+
+    if (drawTool === "polygon") {
+      if (draftPoly.length > 0) setDragCurrentPt(pt);
+      return;
+    }
+
+    if (drawTool === "freehand") {
+      if (!dragStartPt) return;
+      setDraftPoly((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 8) {
+          return [...prev, pt];
+        }
+        return prev;
+      });
+      return;
+    }
+
+    if (dragStartPt) {
+      setDragCurrentPt(pt);
+    }
+  }
+
+  function handleDrawPointerUp() {
+    if (drawTool === "polygon") return;
+
+    if (drawTool === "freehand") {
+      if (draftPoly.length >= 4 && polyArea(draftPoly) > 40) {
+        setDrawnBasePolys((prev) => [...prev, draftPoly]);
+      }
+      setDraftPoly([]);
+      setDragStartPt(null);
+      return;
+    }
+
+    if (dragStartPt && dragCurrentPt) {
+      const shape = buildShapePoly(drawTool, dragStartPt, dragCurrentPt);
+      if (polyArea(shape) > 40) {
+        setDrawnBasePolys((prev) => [...prev, shape]);
+      }
+    }
+    setDragStartPt(null);
+    setDragCurrentPt(null);
+  }
+
+  function closeDraftPolygon() {
+    if (draftPoly.length >= 3 && polyArea(draftPoly) > 40) {
+      setDrawnBasePolys((prev) => [...prev, draftPoly]);
+    }
+    setDraftPoly([]);
+    setDragCurrentPt(null);
+  }
+
+  function undoLastDrawnShape() {
+    if (draftPoly.length > 0) {
+      setDraftPoly([]);
+      setDragCurrentPt(null);
+      return;
+    }
+    setDrawnBasePolys((prev) => prev.slice(0, -1));
+  }
+
+  function clearAllDrawnShapes() {
+    setDraftPoly([]);
+    setDragStartPt(null);
+    setDragCurrentPt(null);
+    setDrawnBasePolys([]);
+    setTrace(null);
+  }
 
   async function handlePlatformLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -575,9 +789,7 @@ function App() {
     setActiveLibraryId(null);
     setActiveCustomId(id);
     setMode("fit");
-    const iw = Math.max(200, w - 2 * margin);
-    const ih = Math.max(200, h - 2 * margin);
-    setTrace(generateCustomSizedMotif(id, iw, ih, { kickplateMm }));
+    setTrace(generateCustomSizedMotif(id, innerDrawW, innerDrawH, { kickplateMm }));
   }
 
   function pickPreset(id: string) {
@@ -711,6 +923,16 @@ function App() {
 
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
+
+  const previewDrawnPolys = useMemo(
+    () => mirrorPolys(drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY),
+    [drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY],
+  );
+
+  const previewDragPoly = useMemo(() => {
+    if (!dragStartPt || !dragCurrentPt || drawTool === "polygon" || drawTool === "freehand") return null;
+    return buildShapePoly(drawTool, dragStartPt, dragCurrentPt);
+  }, [drawTool, dragStartPt, dragCurrentPt]);
 
   // --- ÉCRAN DE CONNEXION CLAIR & PROFESSIONNEL ---
   if (!isUnlocked) {
@@ -897,7 +1119,7 @@ function App() {
       </header>
 
       {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL CLAIR + ZONE CAO --- */}
-      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[400px_1fr]"}`}>
+      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[410px_1fr]"}`}>
         {/* PANNEAU GAUCHE AVEC ONGLETS D'ÉTAPES */}
         {!clientShowcaseMode && (
           <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
@@ -943,17 +1165,18 @@ function App() {
               {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
               {studioStep === "motif" && (
                 <>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
                     {[
                       { id: "custom", label: "Sur Mesure ★" },
-                      { id: "library", label: "Catalogue (26)" },
-                      { id: "image", label: "Photo / Croquis" },
-                      { id: "text", label: "Texte Pochoir" },
+                      { id: "draw", label: "Dessiner ✎" },
+                      { id: "library", label: "Catalogue" },
+                      { id: "image", label: "Photo" },
+                      { id: "text", label: "Texte" },
                     ].map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => setSourceTab(tab.id as typeof sourceTab)}
-                        className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
                           sourceTab === tab.id
                             ? "bg-white text-slate-900 shadow-xs"
                             : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
@@ -963,6 +1186,194 @@ function App() {
                       </button>
                     ))}
                   </div>
+
+                  {/* --- SOUS-ONGLET : DESSINER UN MODÈLE PERSONNALISÉ --- */}
+                  {sourceTab === "draw" && (
+                    <div className="space-y-3 text-xs">
+                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] text-slate-700">
+                        Zone utile : <strong className="text-orange-700">{innerDrawW} × {innerDrawH} mm</strong>. Chaque forme dessinée devient une découpe CNC 1:1.
+                      </div>
+
+                      {/* Outils de dessin */}
+                      <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                        {[
+                          { id: "circle", label: "◯ Cercle" },
+                          { id: "rect", label: "▭ Rectangle" },
+                          { id: "diamond", label: "◇ Losange" },
+                          { id: "star", label: "✦ Étoile 8" },
+                          { id: "polygon", label: "⬠ Polygone" },
+                          { id: "freehand", label: "✎ Libre" },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => { setDrawTool(t.id as DrawTool); setDraftPoly([]); setDragStartPt(null); }}
+                            className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                              drawTool === t.id
+                                ? "bg-orange-600 text-white shadow-xs"
+                                : "text-slate-700 hover:bg-white"
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Planche à dessin vectorielle */}
+                      <div className="rounded-xl border border-slate-300 bg-slate-50 p-2">
+                        <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>{drawTool === "polygon" ? "Cliquez les sommets puis Fermer" : "Glissez sur la zone pour tracer"}</span>
+                          <span>{drawnBasePolys.length} forme(s)</span>
+                        </div>
+                        <div className="flex justify-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+                          <svg
+                            ref={drawSvgRef}
+                            viewBox={`0 0 ${innerDrawW} ${innerDrawH}`}
+                            onPointerDown={handleDrawPointerDown}
+                            onPointerMove={handleDrawPointerMove}
+                            onPointerUp={handleDrawPointerUp}
+                            style={{
+                              aspectRatio: `${innerDrawW} / ${innerDrawH}`,
+                              maxHeight: "300px",
+                              width: "100%",
+                            }}
+                            className="cursor-crosshair select-none touch-none bg-slate-50"
+                          >
+                            {/* Axes de symétrie */}
+                            {drawMirrorX && (
+                              <line
+                                x1={innerDrawW / 2}
+                                y1={0}
+                                x2={innerDrawW / 2}
+                                y2={innerDrawH}
+                                stroke="#ea580c"
+                                strokeWidth={Math.max(2, innerDrawW * 0.004)}
+                                strokeDasharray="12 8"
+                                opacity={0.55}
+                              />
+                            )}
+                            {drawMirrorY && (
+                              <line
+                                x1={0}
+                                y1={innerDrawH / 2}
+                                x2={innerDrawW}
+                                y2={innerDrawH / 2}
+                                stroke="#ea580c"
+                                strokeWidth={Math.max(2, innerDrawW * 0.004)}
+                                strokeDasharray="12 8"
+                                opacity={0.55}
+                              />
+                            )}
+
+                            {/* Formes validées (avec miroir en direct) */}
+                            {previewDrawnPolys.map((p, i) => (
+                              <path
+                                key={i}
+                                d={polyToPath(p)}
+                                fill="rgba(234,88,12,0.22)"
+                                stroke="#ea580c"
+                                strokeWidth={Math.max(2, innerDrawW * 0.005)}
+                              />
+                            ))}
+
+                            {/* Aperçu forme en cours de glissement */}
+                            {previewDragPoly && (
+                              <path
+                                d={polyToPath(previewDragPoly)}
+                                fill="rgba(15,23,42,0.12)"
+                                stroke="#0f172a"
+                                strokeWidth={Math.max(2, innerDrawW * 0.005)}
+                                strokeDasharray="10 6"
+                              />
+                            )}
+
+                            {/* Aperçu polygone ou main levée en cours */}
+                            {draftPoly.length > 0 && (
+                              <>
+                                <polyline
+                                  points={[...draftPoly, ...(dragCurrentPt && drawTool === "polygon" ? [dragCurrentPt] : [])]
+                                    .map(([x, y]) => `${x},${y}`)
+                                    .join(" ")}
+                                  fill="none"
+                                  stroke="#0f172a"
+                                  strokeWidth={Math.max(2, innerDrawW * 0.005)}
+                                />
+                                {draftPoly.map(([px, py], idx) => (
+                                  <circle
+                                    key={idx}
+                                    cx={px}
+                                    cy={py}
+                                    r={Math.max(5, innerDrawW * 0.012)}
+                                    fill={idx === 0 ? "#ea580c" : "#0f172a"}
+                                  />
+                                ))}
+                              </>
+                            )}
+                          </svg>
+                        </div>
+
+                        {drawTool === "polygon" && draftPoly.length >= 3 && (
+                          <button
+                            type="button"
+                            onClick={closeDraftPolygon}
+                            className="mt-2 w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                          >
+                            ✓ Fermer la forme ({draftPoly.length} points)
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Options de symétrie, grille aimantée et historique */}
+                      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                            <input type="checkbox" checked={drawMirrorX} onChange={(e) => setDrawMirrorX(e.target.checked)} className="accent-orange-600" />
+                            <span>Miroir Gauche / Droite</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                            <input type="checkbox" checked={drawMirrorY} onChange={(e) => setDrawMirrorY(e.target.checked)} className="accent-orange-600" />
+                            <span>Miroir Haut / Bas</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2">
+                          <span className="font-medium text-slate-600">Grille aimantée :</span>
+                          <div className="flex gap-1">
+                            {[0, 10, 20, 50].map((step) => (
+                              <button
+                                key={step}
+                                type="button"
+                                onClick={() => setDrawSnapMm(step)}
+                                className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                  drawSnapMm === step ? "bg-slate-800 text-white" : "bg-white border border-slate-200 text-slate-600"
+                                }`}
+                              >
+                                {step === 0 ? "Libre" : `${step}mm`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-2">
+                          <button
+                            type="button"
+                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0}
+                            onClick={undoLastDrawnShape}
+                            className="rounded-lg border border-slate-300 bg-white py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            ↶ Annuler
+                          </button>
+                          <button
+                            type="button"
+                            disabled={drawnBasePolys.length === 0 && draftPoly.length === 0}
+                            onClick={clearAllDrawnShapes}
+                            className="rounded-lg border border-red-200 bg-red-50 py-1.5 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
+                          >
+                            Effacer tout
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {sourceTab === "custom" && (
                     <div className="space-y-2.5">
@@ -1485,7 +1896,7 @@ function App() {
                 <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
                   <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
                   <p className="mt-1 text-xs text-slate-600">
-                    Sélectionnez un modèle dans l'onglet <strong className="text-orange-600">Sur Mesure ★</strong> ou <strong className="text-slate-900">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
+                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong> ou tracez votre propre motif dans <strong className="text-slate-900">Dessiner ✎</strong>.
                   </p>
                 </div>
               </div>
