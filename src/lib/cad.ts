@@ -28,6 +28,13 @@ export const PRESETS: Preset[] = [
 export const THICKNESSES = [1.5, 2, 3, 4, 5, 6, 8] as const;
 export const STEEL_DENSITY = 7.85; // kg/dm³
 
+export type BridgeSegment = {
+  id: string;
+  p1: Pt;
+  p2: Pt;
+  widthMm: number;
+};
+
 export function polyArea(pts: Poly): number {
   let area = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -57,14 +64,56 @@ function pointInPoly(pt: Pt, poly: Poly): boolean {
   return inside;
 }
 
+function distPtToSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-6) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+function polyTouchesBridge(poly: Poly, bridge: BridgeSegment): boolean {
+  const half = bridge.widthMm * 0.75 + 2;
+  for (const pt of poly) {
+    if (distPtToSegment(pt, bridge.p1, bridge.p2) <= half) return true;
+  }
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (distPtToSegment(mid, bridge.p1, bridge.p2) <= half) return true;
+  }
+  return false;
+}
+
+export function bridgeToRectPoly(b: BridgeSegment): Poly {
+  const dx = b.p2[0] - b.p1[0];
+  const dy = b.p2[1] - b.p1[1];
+  const len = Math.max(0.1, Math.hypot(dx, dy));
+  const nx = (-dy / len) * (b.widthMm / 2);
+  const ny = (dx / len) * (b.widthMm / 2);
+  return [
+    [b.p1[0] + nx, b.p1[1] + ny],
+    [b.p2[0] + nx, b.p2[1] + ny],
+    [b.p2[0] - nx, b.p2[1] - ny],
+    [b.p1[0] - nx, b.p1[1] - ny],
+  ];
+}
+
 export type LayoutOpts = {
-  w: number; h: number; margin: number; mode: "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
+  w: number;
+  h: number;
+  margin: number;
+  mode: "stretch" | "fit" | "tile";
+  tileW: number;
+  angleDeg: number;
+  bridges?: BridgeSegment[];
 };
 
 export type Layout = {
   outer: Poly;
   inner: Poly;
   cuts: Poly[];
+  bridgePolys: Poly[];
   floatingIndices: number[];
   scale: number;
   cols: number;
@@ -118,6 +167,15 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     }
   }
 
+  const bridges = o.bridges ?? [];
+  const bridgePolys = bridges.map((b) =>
+    bridgeToRectPoly({
+      ...b,
+      p1: [b.p1[0] + o.margin, b.p1[1] + o.margin],
+      p2: [b.p2[0] + o.margin, b.p2[1] + o.margin],
+    }).map(shear),
+  );
+
   const rect = (x0: number, y0: number, x1: number, y1: number): Poly =>
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => shear(p as Pt));
 
@@ -130,6 +188,16 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     totalCutMm += polyPerimeter(c);
     totalCutAreaMm2 += polyArea(c);
   }
+  for (const bp of bridgePolys) {
+    totalCutMm += polyPerimeter(bp) * 0.5;
+    totalCutAreaMm2 = Math.max(0, totalCutAreaMm2 - polyArea(bp));
+  }
+
+  const shiftedBridges = bridges.map((b) => ({
+    ...b,
+    p1: [b.p1[0] + o.margin, b.p1[1] + o.margin] as Pt,
+    p2: [b.p2[0] + o.margin, b.p2[1] + o.margin] as Pt,
+  }));
 
   const floatingIndices: number[] = [];
   if (cuts.length <= 500) {
@@ -137,10 +205,17 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     for (let i = 0; i < cuts.length; i++) {
       const sample = cuts[i]![0];
       if (!sample) continue;
+      // Si un pont de maintien relie cet îlot ou son contour parent, il n'est plus flottant
+      const supportedByBridge = shiftedBridges.some((br) => polyTouchesBridge(cuts[i]!, br));
+      if (supportedByBridge) continue;
+
       for (let j = 0; j < cuts.length; j++) {
         if (i !== j && areas[j]! > areas[i]! * 1.15) {
           if (pointInPoly(sample, cuts[j]!)) {
-            floatingIndices.push(i);
+            const outerBridged = shiftedBridges.some((br) => polyTouchesBridge(cuts[j]!, br));
+            if (!outerBridged) {
+              floatingIndices.push(i);
+            }
             break;
           }
         }
@@ -152,6 +227,7 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     outer,
     inner,
     cuts,
+    bridgePolys,
     floatingIndices,
     scale: scaleX,
     cols,
@@ -231,7 +307,6 @@ export function tracedataToPolys(td: any): Poly[] {
   return out;
 }
 
-/** Générateur de texte pochoir avec ponts automatiques pour enseignes / portails. */
 export function generateStencilTextPolys(text: string, stencilBridge = true): { polys: Poly[]; w: number; h: number } {
   const clean = text.trim() || "AHT DESIGN";
   const c = document.createElement("canvas");
@@ -1492,7 +1567,13 @@ export function generateCustomSizedMotif(
 
 const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
-export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
+export function toDXF(
+  outer: Poly,
+  cuts: Poly[],
+  totalH: number,
+  floatingIndices: number[] = [],
+  bridgePolys: Poly[] = [],
+): string {
   const L: string[] = [
     "0", "SECTION", "2", "HEADER",
     "9", "$ACADVER", "1", "AC1015",
@@ -1511,6 +1592,7 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
     if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
     else add(c, "DECOUPE_INTERIEURE", 1);
   });
+  bridgePolys.forEach((bp) => add(bp, "PONTS_MAINTIEN", 3));
   L.push("0", "ENDSEC", "0", "EOF");
   return L.join("\n") + "\n";
 }
@@ -1518,12 +1600,13 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
 export const polyToPath = (p: Poly) =>
   "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
 
-export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
+export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number, bridgePolys: Poly[] = []): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
 <g fill="none" stroke-width="0.2">
 <path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
+${bridgePolys.length > 0 ? `<path id="ponts" stroke="#0a0" d="${bridgePolys.map(polyToPath).join("")}"/>` : ""}
 </g>
 </svg>`;
 }
