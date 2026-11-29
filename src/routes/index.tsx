@@ -376,6 +376,7 @@ type SavedProjectEntry = {
 
 const AUTOSAVE_KEY = "lasermetal_autosave_v1";
 const PROJECTS_LIST_KEY = "lasermetal_saved_projects_v1";
+const ACTIVE_PROJECT_ID_KEY = "lasermetal_active_project_id_v1";
 
 function App() {
   // --- SÉCURITÉ & CODES D'ACCÈS ---
@@ -405,6 +406,7 @@ function App() {
 
   // --- ÉTATS SAUVEGARDE AUTOMATIQUE & BIBLIOTHÈQUE PROJETS ---
   const [savedProjects, setSavedProjects] = useState<SavedProjectEntry[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [projectNameInput, setProjectNameInput] = useState("");
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string | null>(null);
@@ -475,23 +477,101 @@ function App() {
   const innerDrawW = Math.max(200, w - 2 * margin);
   const innerDrawH = Math.max(200, h - 2 * margin);
 
+  const activeProject = useMemo(
+    () => savedProjects.find((p) => p.id === activeProjectId) ?? null,
+    [savedProjects, activeProjectId],
+  );
+
+  function buildCurrentSnapshot(): ProjectSnapshot {
+    const nextW = w;
+    const nextH = h;
+    const nextMargin = margin;
+    const nextInnerW = Math.max(200, nextW - 2 * nextMargin);
+    const nextInnerH = Math.max(200, nextH - 2 * nextMargin);
+
+    let effectiveTrace = trace;
+    if (sourceTab === "draw") {
+      if (drawnBasePolys.length > 0) {
+        effectiveTrace = {
+          polys: mirrorPolys(drawnBasePolys, nextInnerW, nextInnerH, drawMirrorX, drawMirrorY),
+          w: nextInnerW,
+          h: nextInnerH,
+        };
+      } else {
+        effectiveTrace = null;
+      }
+    }
+
+    return {
+      sourceTab,
+      activeCustomId,
+      activeLibraryId,
+      drawnBasePolys,
+      drawMirrorX,
+      drawMirrorY,
+      drawSnapMm,
+      stencilText,
+      stencilBridge,
+      trace: effectiveTrace,
+      preset,
+      w: nextW,
+      h: nextH,
+      angle,
+      margin: nextMargin,
+      kickplateMm,
+      borderStyle,
+      mode,
+      tileW,
+      thick,
+      machineType,
+      steelPricePerKg,
+      cutPricePerMeter,
+      workshopName,
+      clientName,
+      metalFinish,
+    };
+  }
+
   function applySnapshot(s: ProjectSnapshot) {
-    setSourceTab(s.sourceTab ?? "custom");
+    const nextW = s.w ?? 900;
+    const nextH = s.h ?? 2100;
+    const nextMargin = s.margin ?? 35;
+    const nextInnerW = Math.max(200, nextW - 2 * nextMargin);
+    const nextInnerH = Math.max(200, nextH - 2 * nextMargin);
+    const nextSourceTab = s.sourceTab ?? "custom";
+    const nextDrawn = s.drawnBasePolys ?? [];
+    const nextMirrorX = s.drawMirrorX ?? true;
+    const nextMirrorY = s.drawMirrorY ?? false;
+
+    setSourceTab(nextSourceTab);
     setActiveCustomId(s.activeCustomId ?? null);
     setActiveLibraryId(s.activeLibraryId ?? null);
-    setDrawnBasePolys(s.drawnBasePolys ?? []);
+    setDrawnBasePolys(nextDrawn);
     setSelectedIndices([]);
-    setDrawMirrorX(s.drawMirrorX ?? true);
-    setDrawMirrorY(s.drawMirrorY ?? false);
+    setDraftPoly([]);
+    setDrawMirrorX(nextMirrorX);
+    setDrawMirrorY(nextMirrorY);
     setDrawSnapMm(s.drawSnapMm ?? 10);
     setStencilText(s.stencilText ?? "AHT DESIGN");
     setStencilBridge(s.stencilBridge ?? true);
-    setTrace(s.trace ?? null);
+
+    if (nextSourceTab === "draw" && nextDrawn.length > 0) {
+      setTrace({
+        polys: mirrorPolys(nextDrawn, nextInnerW, nextInnerH, nextMirrorX, nextMirrorY),
+        w: nextInnerW,
+        h: nextInnerH,
+      });
+    } else if (s.activeCustomId) {
+      setTrace(generateCustomSizedMotif(s.activeCustomId, nextInnerW, nextInnerH, { kickplateMm: s.kickplateMm ?? 650 }));
+    } else {
+      setTrace(s.trace ?? null);
+    }
+
     setPreset(s.preset ?? "p1");
-    setW(s.w ?? 900);
-    setH(s.h ?? 2100);
+    setW(nextW);
+    setH(nextH);
     setAngle(s.angle ?? 0);
-    setMargin(s.margin ?? 35);
+    setMargin(nextMargin);
     setKickplateMm(s.kickplateMm ?? 650);
     setBorderStyle(s.borderStyle ?? "none");
     setMode(s.mode ?? "fit");
@@ -515,6 +595,9 @@ function App() {
         const parsed = JSON.parse(rawList) as SavedProjectEntry[];
         if (Array.isArray(parsed)) setSavedProjects(parsed);
       }
+      const savedActiveId = localStorage.getItem(ACTIVE_PROJECT_ID_KEY);
+      if (savedActiveId) setActiveProjectId(savedActiveId);
+
       const rawAuto = localStorage.getItem(AUTOSAVE_KEY);
       if (rawAuto) {
         const snap = JSON.parse(rawAuto) as ProjectSnapshot;
@@ -529,82 +612,51 @@ function App() {
     setHasHydratedSave(true);
   }, []);
 
-  // Sauvegarde automatique continue à chaque modification
+  // Sauvegarde automatique continue (brouillon + mise à jour du projet ouvert si actif)
   useEffect(() => {
     if (!hasHydratedSave) return;
     const timer = setTimeout(() => {
+      const snap = buildCurrentSnapshot();
+      const nowStr = new Date().toLocaleTimeString("fr-FR");
+      const fullDateStr = new Date().toLocaleString("fr-FR");
+
       try {
-        const snap: ProjectSnapshot = {
-          sourceTab,
-          activeCustomId,
-          activeLibraryId,
-          drawnBasePolys,
-          drawMirrorX,
-          drawMirrorY,
-          drawSnapMm,
-          stencilText,
-          stencilBridge,
-          trace,
-          preset,
-          w,
-          h,
-          angle,
-          margin,
-          kickplateMm,
-          borderStyle,
-          mode,
-          tileW,
-          thick,
-          machineType,
-          steelPricePerKg,
-          cutPricePerMeter,
-          workshopName,
-          clientName,
-          metalFinish,
-        };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(snap));
-        setLastAutoSaveTime(new Date().toLocaleTimeString("fr-FR"));
+        setLastAutoSaveTime(nowStr);
       } catch {
-        // Quota localStorage atteint (image trop lourde) : sauvegarde sans le trace image
         try {
           const lightSnap: ProjectSnapshot = {
-            sourceTab,
-            activeCustomId,
-            activeLibraryId,
-            drawnBasePolys,
-            drawMirrorX,
-            drawMirrorY,
-            drawSnapMm,
-            stencilText,
-            stencilBridge,
-            trace: activeCustomId || activeLibraryId || sourceTab === "draw" || sourceTab === "text" ? trace : null,
-            preset,
-            w,
-            h,
-            angle,
-            margin,
-            kickplateMm,
-            borderStyle,
-            mode,
-            tileW,
-            thick,
-            machineType,
-            steelPricePerKg,
-            cutPricePerMeter,
-            workshopName,
-            clientName,
-            metalFinish,
+            ...snap,
+            trace: activeCustomId || activeLibraryId || sourceTab === "draw" || sourceTab === "text" ? snap.trace : null,
           };
           localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(lightSnap));
-          setLastAutoSaveTime(new Date().toLocaleTimeString("fr-FR"));
+          setLastAutoSaveTime(nowStr);
         } catch {
           // Ignore
         }
+      }
+
+      // Si un projet enregistré est ouvert, synchroniser automatiquement ses modifications
+      if (activeProjectId) {
+        setSavedProjects((prev) => {
+          const exists = prev.some((p) => p.id === activeProjectId);
+          if (!exists) return prev;
+          const updated = prev.map((p) =>
+            p.id === activeProjectId ? { ...p, updatedAt: fullDateStr, snapshot: snap } : p,
+          );
+          try {
+            localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(updated));
+          } catch {
+            // Ignore quota
+          }
+          return updated;
+        });
       }
     }, 350);
     return () => clearTimeout(timer);
   }, [
     hasHydratedSave,
+    activeProjectId,
     sourceTab,
     activeCustomId,
     activeLibraryId,
@@ -633,44 +685,39 @@ function App() {
     metalFinish,
   ]);
 
-  function saveNamedProject(e: React.FormEvent) {
+  function updateExistingActiveProject() {
+    if (!activeProjectId) return;
+    const snap = buildCurrentSnapshot();
+    const fullDateStr = new Date().toLocaleString("fr-FR");
+    const customName = projectNameInput.trim();
+    const updated = savedProjects.map((p) =>
+      p.id === activeProjectId
+        ? {
+            ...p,
+            name: customName || p.name,
+            updatedAt: fullDateStr,
+            snapshot: snap,
+          }
+        : p,
+    );
+    setSavedProjects(updated);
+    localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(updated));
+    setProjectNameInput("");
+    setLastAutoSaveTime(new Date().toLocaleTimeString("fr-FR"));
+    setProjectsModalOpen(false);
+  }
+
+  function saveAsNewProject(e: React.FormEvent) {
     e.preventDefault();
     const label =
       projectNameInput.trim() ||
       clientName.trim() ||
       `Ouvrage ${w}×${h}mm (${new Date().toLocaleDateString("fr-FR")})`;
 
-    const snap: ProjectSnapshot = {
-      sourceTab,
-      activeCustomId,
-      activeLibraryId,
-      drawnBasePolys,
-      drawMirrorX,
-      drawMirrorY,
-      drawSnapMm,
-      stencilText,
-      stencilBridge,
-      trace,
-      preset,
-      w,
-      h,
-      angle,
-      margin,
-      kickplateMm,
-      borderStyle,
-      mode,
-      tileW,
-      thick,
-      machineType,
-      steelPricePerKg,
-      cutPricePerMeter,
-      workshopName,
-      clientName,
-      metalFinish,
-    };
-
+    const snap = buildCurrentSnapshot();
+    const newId = `prj_${Date.now()}`;
     const entry: SavedProjectEntry = {
-      id: `prj_${Date.now()}`,
+      id: newId,
       name: label,
       updatedAt: new Date().toLocaleString("fr-FR"),
       snapshot: snap,
@@ -678,11 +725,16 @@ function App() {
 
     const next = [entry, ...savedProjects];
     setSavedProjects(next);
+    setActiveProjectId(newId);
     localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(next));
+    localStorage.setItem(ACTIVE_PROJECT_ID_KEY, newId);
     setProjectNameInput("");
+    setLastAutoSaveTime(new Date().toLocaleTimeString("fr-FR"));
   }
 
   function loadNamedProject(entry: SavedProjectEntry) {
+    setActiveProjectId(entry.id);
+    localStorage.setItem(ACTIVE_PROJECT_ID_KEY, entry.id);
     applySnapshot(entry.snapshot);
     setProjectsModalOpen(false);
     resetView();
@@ -692,38 +744,15 @@ function App() {
     const next = savedProjects.filter((p) => p.id !== id);
     setSavedProjects(next);
     localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(next));
+    if (activeProjectId === id) {
+      setActiveProjectId(null);
+      localStorage.removeItem(ACTIVE_PROJECT_ID_KEY);
+    }
   }
 
   function exportProjectJSON() {
-    const snap: ProjectSnapshot = {
-      sourceTab,
-      activeCustomId,
-      activeLibraryId,
-      drawnBasePolys,
-      drawMirrorX,
-      drawMirrorY,
-      drawSnapMm,
-      stencilText,
-      stencilBridge,
-      trace,
-      preset,
-      w,
-      h,
-      angle,
-      margin,
-      kickplateMm,
-      borderStyle,
-      mode,
-      tileW,
-      thick,
-      machineType,
-      steelPricePerKg,
-      cutPricePerMeter,
-      workshopName,
-      clientName,
-      metalFinish,
-    };
-    const fileLabel = (clientName.trim() || `lasermetal_${w}x${h}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+    const snap = buildCurrentSnapshot();
+    const fileLabel = (activeProject?.name || clientName.trim() || `lasermetal_${w}x${h}`).replace(/[^a-zA-Z0-9_-]/g, "_");
     download(`${fileLabel}.lasermetal.json`, JSON.stringify(snap, null, 2), "application/json");
   }
 
@@ -734,6 +763,8 @@ function App() {
       try {
         const parsed = JSON.parse(String(reader.result)) as ProjectSnapshot;
         if (parsed && typeof parsed.w === "number") {
+          setActiveProjectId(null);
+          localStorage.removeItem(ACTIVE_PROJECT_ID_KEY);
           applySnapshot(parsed);
           setProjectsModalOpen(false);
           resetView();
@@ -746,6 +777,9 @@ function App() {
   }
 
   function resetNewProject() {
+    setActiveProjectId(null);
+    localStorage.removeItem(ACTIVE_PROJECT_ID_KEY);
+    localStorage.removeItem(AUTOSAVE_KEY);
     setActiveCustomId(null);
     setActiveLibraryId(null);
     setDrawnBasePolys([]);
@@ -755,7 +789,6 @@ function App() {
     setSource(null);
     setRectified(null);
     setClientName("");
-    localStorage.removeItem(AUTOSAVE_KEY);
     setProjectsModalOpen(false);
   }
 
@@ -1473,7 +1506,9 @@ function App() {
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wider text-slate-900">Mes Projets & Sauvegardes</h2>
                 <p className="font-mono text-[11px] text-slate-500">
-                  Sauvegarde automatique active {lastAutoSaveTime ? `(dernière : ${lastAutoSaveTime})` : ""}
+                  {activeProject
+                    ? `Projet ouvert : ${activeProject.name} (synchronisé automatiquement)`
+                    : `Brouillon auto-sauvegardé ${lastAutoSaveTime ? `(${lastAutoSaveTime})` : ""}`}
                 </p>
               </div>
               <button
@@ -1485,11 +1520,32 @@ function App() {
               </button>
             </div>
 
-            {/* Enregistrer le projet actuel */}
-            <form onSubmit={saveNamedProject} className="mb-4 flex gap-2">
+            {/* Si un projet est déjà ouvert : bouton direct de mise à jour */}
+            {activeProject && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-emerald-900">Projet actif : {activeProject.name}</div>
+                  <div className="text-[11px] text-emerald-700">Tes nouvelles formes sont enregistrées automatiquement.</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={updateExistingActiveProject}
+                  className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white shadow-xs hover:bg-emerald-500"
+                >
+                  Enregistrer les modifs
+                </button>
+              </div>
+            )}
+
+            {/* Enregistrer sous un nouveau nom */}
+            <form onSubmit={saveAsNewProject} className="mb-4 flex gap-2">
               <input
                 className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-orange-500 focus:bg-white"
-                placeholder={`Nom du chantier (ex: ${clientName || `Ouvrage ${w}×${h}mm`})`}
+                placeholder={
+                  activeProject
+                    ? "Enregistrer sous un autre nom..."
+                    : `Nom du chantier (ex: ${clientName || `Ouvrage ${w}×${h}mm`})`
+                }
                 value={projectNameInput}
                 onChange={(e) => setProjectNameInput(e.target.value)}
               />
@@ -1497,7 +1553,7 @@ function App() {
                 type="submit"
                 className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-500"
               >
-                Sauvegarder
+                {activeProject ? "Enregistrer sous" : "Sauvegarder"}
               </button>
             </form>
 
@@ -1533,36 +1589,50 @@ function App() {
                   Votre travail en cours est déjà sauvegardé automatiquement à chaque action.
                 </p>
               ) : (
-                savedProjects.map((prj) => (
-                  <div
-                    key={prj.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 hover:border-orange-300"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-bold text-slate-900">{prj.name}</div>
-                      <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                        {prj.snapshot.w} × {prj.snapshot.h} mm · Ep. {prj.snapshot.thick} mm · {prj.updatedAt}
+                savedProjects.map((prj) => {
+                  const isCurrent = prj.id === activeProjectId;
+                  return (
+                    <div
+                      key={prj.id}
+                      className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                        isCurrent
+                          ? "border-emerald-400 bg-emerald-50/60"
+                          : "border-slate-200 bg-slate-50/70 hover:border-orange-300"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-bold text-slate-900">{prj.name}</span>
+                          {isCurrent && (
+                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Ouvert
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                          {prj.snapshot.w} × {prj.snapshot.h} mm · Ep. {prj.snapshot.thick} mm · {prj.updatedAt}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => loadNamedProject(prj)}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-600"
+                        >
+                          Ouvrir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteNamedProject(prj.id)}
+                          className="rounded-lg border border-red-200 bg-white px-2 py-1.5 text-xs text-red-600 hover:bg-red-50"
+                          title="Supprimer ce projet"
+                        >
+                          ✕
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => loadNamedProject(prj)}
-                        className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-600"
-                      >
-                        Ouvrir
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteNamedProject(prj.id)}
-                        className="rounded-lg border border-red-200 bg-white px-2 py-1.5 text-xs text-red-600 hover:bg-red-50"
-                        title="Supprimer ce projet"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -1641,8 +1711,12 @@ function App() {
           </div>
           <div className="flex items-center gap-2">
             <h1 className="text-base font-black tracking-tight text-slate-900">LaserMetal <span className="text-orange-600">Pro</span></h1>
-            <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 sm:inline-block">
-              {lastAutoSaveTime ? `● Sauvé ${lastAutoSaveTime}` : "Auto-save"}
+            <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 sm:inline-block">
+              {activeProject
+                ? `● ${activeProject.name} (${lastAutoSaveTime ?? "ok"})`
+                : lastAutoSaveTime
+                  ? `● Sauvé ${lastAutoSaveTime}`
+                  : "Auto-save"}
             </span>
           </div>
         </div>
