@@ -992,9 +992,17 @@ export type CustomAutoDesignId =
   | "auto_zellige_royal"
   | "auto_claustra_organique"
   | "auto_soleil_sahel"
-  | "auto_lames_architecturales";
+  | "auto_lames_architecturales"
+  | "auto_cadre_ecoincons"
+  | "auto_soubassement_grille"
+  | "auto_grille_barreaudage"
+  | "auto_cadre_rosaces_angle";
 
 export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
+  { id: "auto_cadre_ecoincons", label: "★ Cadre Prestige & Écoinçons d'Angle", desc: "4 écoinçons rayonnants + double liseré périmétrique avec centre plein" },
+  { id: "auto_soubassement_grille", label: "★ Portail Soubassement Plein & Grille", desc: "Tôle basse pleine anti-projection + treillis géométrique supérieur" },
+  { id: "auto_grille_barreaudage", label: "★ Grille Barreaudage & Frise Losanges", desc: "Fentes verticales calibrées + frise haute pour garde-corps et fenêtres" },
+  { id: "auto_cadre_rosaces_angle", label: "★ Cadre Décoratif & Rosaces d'Angle", desc: "Pourtour ajouré à 4 médaillons d'angle pour enseigne, miroir ou porte" },
   { id: "auto_royal_medaillons", label: "★ Médaillons Royaux & Dentelle Double", desc: "Rosaces multi-couronnes + liseré périmétrique et treillis diamant" },
   { id: "auto_zellige_royal", label: "★ Zellige Impérial & Étoiles Imbriquées", desc: "Pavage marocain haute précision recalibré sur W × H sans déformation" },
   { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique sans étirement" },
@@ -1007,7 +1015,12 @@ export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc:
   { id: "auto_art_deco", label: "Éventails Art Déco & Arcs", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
 ];
 
-export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
+export function generateCustomSizedMotif(
+  type: CustomAutoDesignId,
+  targetW: number,
+  targetH: number,
+  opts?: { kickplateMm?: number },
+): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
   const w = Math.max(200, targetW);
   const h = Math.max(200, targetH);
@@ -1016,6 +1029,152 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
   const minDim = Math.min(w, h);
   const isHorizontal = w > h * 1.15;
   const isSquare = !isHorizontal && h <= w * 1.25;
+
+  if (type === "auto_cadre_ecoincons") {
+    const cornerR = Math.min(minDim * 0.34, 280);
+    const rays = 8;
+    const cornersCfg: { x: number; y: number; aStart: number; aEnd: number }[] = [
+      { x: 25, y: 25, aStart: 0, aEnd: Math.PI / 2 },
+      { x: w - 25, y: 25, aStart: Math.PI / 2, aEnd: Math.PI },
+      { x: w - 25, y: h - 25, aStart: Math.PI, aEnd: Math.PI * 1.5 },
+      { x: 25, y: h - 25, aStart: Math.PI * 1.5, aEnd: Math.PI * 2 },
+    ];
+    for (const c of cornersCfg) {
+      for (const [ri, ro] of [[cornerR * 0.22, cornerR * 0.54], [cornerR * 0.62, cornerR]] as [number, number][]) {
+        for (let i = 0; i < rays; i++) {
+          const a0 = c.aStart + (i / rays) * (c.aEnd - c.aStart) + 0.025;
+          const a1 = c.aStart + ((i + 1) / rays) * (c.aEnd - c.aStart) - 0.025;
+          polys.push([
+            [c.x + Math.cos(a0) * ri, c.y + Math.sin(a0) * ri],
+            [c.x + Math.cos(a0) * ro, c.y + Math.sin(a0) * ro],
+            [c.x + Math.cos(a1) * ro, c.y + Math.sin(a1) * ro],
+            [c.x + Math.cos(a1) * ri, c.y + Math.sin(a1) * ri],
+          ]);
+        }
+      }
+    }
+    const spanX = w - 2 * (cornerR + 45);
+    if (spanX > 60) {
+      const segs = Math.max(1, Math.round(spanX / 110));
+      const step = spanX / segs;
+      for (let i = 0; i < segs; i++) {
+        const x0 = cornerR + 45 + i * step + 6;
+        const x1 = x0 + step - 12;
+        polys.push([[x0, 28], [x1, 28], [x1, 44], [x0, 44]]);
+        polys.push([[x0, h - 44], [x1, h - 44], [x1, h - 28], [x0, h - 28]]);
+      }
+    }
+    const spanY = h - 2 * (cornerR + 45);
+    if (spanY > 60) {
+      const segs = Math.max(1, Math.round(spanY / 110));
+      const step = spanY / segs;
+      for (let i = 0; i < segs; i++) {
+        const y0 = cornerR + 45 + i * step + 6;
+        const y1 = y0 + step - 12;
+        polys.push([[28, y0], [44, y0], [44, y1], [28, y1]]);
+        polys.push([[w - 44, y0], [w - 28, y0], [w - 28, y1], [w - 44, y1]]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_soubassement_grille") {
+    const solidBottom = Math.min(h * 0.65, Math.max(120, opts?.kickplateMm ?? Math.round(h * 0.32)));
+    const gridH = h - solidBottom - 40;
+    if (gridH > 80) {
+      const cols = Math.max(3, Math.round((w - 60) / 130));
+      const rows = Math.max(2, Math.round(gridH / 130));
+      const stepX = (w - 60) / cols;
+      const stepY = gridH / rows;
+      const rUniform = Math.min(stepX, stepY) * 0.37;
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const x = 30 + stepX * (c + 0.5);
+          const y = 20 + stepY * (r + 0.5);
+          polys.push([[x, y - rUniform], [x + rUniform, y], [x, y + rUniform], [x - rUniform, y]]);
+        }
+      }
+    }
+    const sepY = h - solidBottom;
+    const bandCols = Math.max(3, Math.round((w - 60) / 110));
+    const bandStep = (w - 60) / bandCols;
+    for (let c = 0; c < bandCols; c++) {
+      const x0 = 30 + c * bandStep + 6;
+      const x1 = x0 + bandStep - 12;
+      polys.push([[x0, sepY - 8], [x1, sepY - 8], [x1, sepY + 8], [x0, sepY + 8]]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_grille_barreaudage") {
+    const friezeH = Math.min(180, h * 0.24);
+    const cols = Math.max(4, Math.round((w - 60) / 95));
+    const stepX = (w - 60) / cols;
+    const dSize = Math.min(stepX * 0.36, friezeH * 0.36);
+    for (let c = 0; c < cols; c++) {
+      const x = 30 + stepX * (c + 0.5);
+      const fy = 20 + friezeH * 0.5;
+      polys.push([[x, fy - dSize], [x + dSize, fy], [x, fy + dSize], [x - dSize, fy]]);
+
+      const barTop = 20 + friezeH + 18;
+      const barBot = h - 25;
+      if (barBot - barTop > 60) {
+        const halfSlot = Math.min(22, stepX * 0.32);
+        polys.push([
+          [x - halfSlot, barTop],
+          [x + halfSlot, barTop],
+          [x + halfSlot, barBot],
+          [x - halfSlot, barBot],
+        ]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_cadre_rosaces_angle") {
+    const r = Math.min(minDim * 0.16, 145);
+    const pad = r + 26;
+    const cornersPts: Pt[] = [
+      [pad, pad],
+      [w - pad, pad],
+      [w - pad, h - pad],
+      [pad, h - pad],
+    ];
+    for (const [mx, my] of cornersPts) {
+      const petals = 12;
+      for (let i = 0; i < petals; i++) {
+        const a0 = (i / petals) * Math.PI * 2 + 0.03;
+        const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.03;
+        const am = (a0 + a1) / 2;
+        polys.push([
+          [mx + Math.cos(a0) * (r * 0.32), my + Math.sin(a0) * (r * 0.32)],
+          [mx + Math.cos(am) * r, my + Math.sin(am) * r],
+          [mx + Math.cos(a1) * (r * 0.32), my + Math.sin(a1) * (r * 0.32)],
+        ]);
+      }
+    }
+    const dStep = 72;
+    const dR = 16;
+    const countX = Math.max(1, Math.floor((w - 2 * (pad + r + 15)) / dStep));
+    if (countX >= 1) {
+      const sx = (w - 2 * (pad + r + 15)) / countX;
+      for (let i = 0; i <= countX; i++) {
+        const x = pad + r + 15 + i * sx;
+        polys.push([[x, pad - dR], [x + dR, pad], [x, pad + dR], [x - dR, pad]]);
+        polys.push([[x, h - pad - dR], [x + dR, h - pad], [x, h - pad + dR], [x - dR, h - pad]]);
+      }
+    }
+    const countY = Math.max(1, Math.floor((h - 2 * (pad + r + 15)) / dStep));
+    if (countY >= 1) {
+      const sy = (h - 2 * (pad + r + 15)) / countY;
+      for (let j = 0; j <= countY; j++) {
+        const y = pad + r + 15 + j * sy;
+        polys.push([[pad, y - dR], [pad + dR, y], [pad, y + dR], [pad - dR, y]]);
+        polys.push([[w - pad, y - dR], [w - pad + dR, y], [w - pad, y + dR], [w - pad - dR, y]]);
+      }
+    }
+    return { polys, w, h };
+  }
 
   if (type === "auto_royal_medaillons") {
     const centers: Pt[] = isHorizontal
@@ -1122,7 +1281,6 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
       const rows = Math.max(1, Math.round(availH / 135));
       const stepX = (w - 70) / cols;
       const stepY = availH / rows;
-      // Rayon isométrique uniforme pour éviter toute déformation des losanges
       const rUniform = Math.min(stepX, stepY) * 0.36;
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
