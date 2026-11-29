@@ -15,7 +15,7 @@ export const PRESETS: Preset[] = [
   { id: "g1", group: "Garde-corps & balcons", label: "Garde-corps / Escalier 1200 × 1000", w: 1200, h: 1000, stair: true },
 ];
 
-export const THICKNESSES = [1.5, 2, 3, 4, 5] as const;
+export const THICKNESSES = [1.5, 2, 3, 4, 5, 6, 8] as const;
 export const STEEL_DENSITY = 7.85; // kg/dm³
 
 export function polyArea(pts: Poly): number {
@@ -122,7 +122,7 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   }
 
   const floatingIndices: number[] = [];
-  if (cuts.length <= 450) {
+  if (cuts.length <= 500) {
     const areas = cuts.map(polyArea);
     for (let i = 0; i < cuts.length; i++) {
       const sample = cuts[i]![0];
@@ -990,14 +990,18 @@ export type CustomAutoDesignId =
   | "auto_parametrique_3d"
   | "auto_art_deco"
   | "auto_zellige_royal"
-  | "auto_claustra_organique";
+  | "auto_claustra_organique"
+  | "auto_soleil_sahel"
+  | "auto_lames_architecturales";
 
 export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
   { id: "auto_royal_medaillons", label: "★ Médaillons Royaux & Dentelle Double", desc: "Rosaces multi-couronnes + liseré périmétrique et treillis diamant" },
   { id: "auto_zellige_royal", label: "★ Zellige Impérial & Étoiles Imbriquées", desc: "Pavage marocain haute précision recalibré sur W × H sans déformation" },
-  { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique proportionnelle" },
+  { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique sans étirement" },
+  { id: "auto_soleil_sahel", label: "★ Soleil Rayonnant & Chevrons Sahel", desc: "Astre central parfait + motifs géométriques sénégalais adaptés à W × H" },
   { id: "auto_savane_baobabs", label: "★ Fresque Savane, Baobabs & Soleil", desc: "Paysage panoramique complet ajusté à la largeur et hauteur" },
   { id: "auto_claustra_organique", label: "★ Claustra Végétal & Nervures", desc: "Feuillage stylisé et tiges élancées adaptées à tout format" },
+  { id: "auto_lames_architecturales", label: "★ Lames Architecturales Modernes", desc: "Persienne contemporaine à ajours progressifs calibrés au millimètre" },
   { id: "auto_moucharabieh", label: "Moucharabieh Étoiles 8 Branches", desc: "Grille orientale traditionnelle calculée selon W × H" },
   { id: "auto_parametrique_3d", label: "Grille Paramétrique 3D Topographique", desc: "Alvéoles hexagonales modulées créant un effet de relief 3D" },
   { id: "auto_art_deco", label: "Éventails Art Déco & Arcs", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
@@ -1094,13 +1098,12 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
   }
 
   if (type === "auto_arche_treillis") {
-    const archH = Math.min(h * 0.36, w * 0.45);
-    const baseY = archH + 30;
-    const rOut = Math.min(w * 0.44, archH * 0.92);
-    const rMid = rOut * 0.56;
-    const rIn = rOut * 0.22;
-    const rays = Math.max(9, Math.round(w / 75));
-    for (const [ri, ro] of [[rIn, rMid * 0.92], [rMid, rOut]] as [number, number][]) {
+    const rOut = Math.min((w - 80) * 0.48, h * 0.35);
+    const baseY = rOut + 35;
+    const rMid = rOut * 0.58;
+    const rIn = rOut * 0.24;
+    const rays = Math.max(9, Math.round(rOut / 34));
+    for (const [ri, ro] of [[rIn, rMid * 0.9], [rMid, rOut]] as [number, number][]) {
       for (let i = 0; i < rays; i++) {
         const a0 = Math.PI - (i / rays) * Math.PI + 0.025;
         const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.025;
@@ -1112,20 +1115,69 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
         ]);
       }
     }
-    const startY = baseY + 55;
+    const startY = baseY + 45;
     const availH = h - startY - 35;
     if (availH > 65) {
-      const cols = Math.max(4, Math.round((w - 70) / 140));
-      const rows = Math.max(1, Math.round(availH / 130));
+      const cols = Math.max(4, Math.round((w - 70) / 135));
+      const rows = Math.max(1, Math.round(availH / 135));
       const stepX = (w - 70) / cols;
       const stepY = availH / rows;
-      const rx = stepX * 0.36, ry = stepY * 0.36;
+      // Rayon isométrique uniforme pour éviter toute déformation des losanges
+      const rUniform = Math.min(stepX, stepY) * 0.36;
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
           const x = 35 + stepX * (c + 0.5);
           const y = startY + stepY * (r + 0.5);
-          polys.push([[x, y - ry], [x + rx, y], [x, y + ry], [x - rx, y]]);
+          polys.push([[x, y - rUniform], [x + rUniform, y], [x, y + rUniform], [x - rUniform, y]]);
         }
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_soleil_sahel") {
+    const sunR = minDim * 0.32;
+    const rays = 16;
+    for (let i = 0; i < rays; i++) {
+      const a0 = (i / rays) * Math.PI * 2 + 0.025;
+      const a1 = ((i + 1) / rays) * Math.PI * 2 - 0.025;
+      polys.push([
+        [cx + Math.cos(a0) * (sunR * 0.35), cy + Math.sin(a0) * (sunR * 0.35)],
+        [cx + Math.cos(a0) * sunR, cy + Math.sin(a0) * sunR],
+        [cx + Math.cos(a1) * sunR, cy + Math.sin(a1) * sunR],
+        [cx + Math.cos(a1) * (sunR * 0.35), cy + Math.sin(a1) * (sunR * 0.35)],
+      ]);
+    }
+    const rows = Math.max(4, Math.round((h - 80) / 130));
+    const rowH = (h - 80) / rows;
+    const bandW = Math.min(110, w * 0.14);
+    for (let r = 0; r < rows; r++) {
+      const y = 40 + rowH * (r + 0.5);
+      const halfH = rowH * 0.32;
+      polys.push([[40, y - halfH], [40 + bandW, y], [40, y + halfH]]);
+      polys.push([[w - 40, y - halfH], [w - 40 - bandW, y], [w - 40, y + halfH]]);
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_lames_architecturales") {
+    const cols = Math.max(3, Math.round((w - 80) / 160));
+    const rows = Math.max(6, Math.round((h - 80) / 95));
+    const colW = (w - 80) / cols;
+    const rowH = (h - 80) / rows;
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const wave = 0.55 + 0.32 * Math.sin((r / rows) * Math.PI * 2 + c * 0.9);
+        const slotW = colW * 0.76 * wave;
+        const slotH = rowH * 0.56;
+        const x0 = 40 + colW * (c + 0.5) - slotW / 2;
+        const y0 = 40 + rowH * (r + 0.5) - slotH / 2;
+        polys.push([
+          [x0, y0],
+          [x0 + slotW, y0],
+          [x0 + slotW, y0 + slotH],
+          [x0, y0 + slotH],
+        ]);
       }
     }
     return { polys, w, h };
