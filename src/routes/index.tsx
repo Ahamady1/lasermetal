@@ -245,7 +245,6 @@ function buildDecorativeBorderPolys(
   return polys;
 }
 
-// --- PARSEUR IMPORT EXTERNE DXF & SVG ---
 function normalizeImportedPolys(rawPolys: Poly[]): { polys: Poly[]; w: number; h: number } {
   const valid = rawPolys.filter((p) => p.length >= 3 && polyArea(p) > 0.1);
   if (valid.length === 0) return { polys: [], w: 0, h: 0 };
@@ -539,13 +538,12 @@ function mirrorPolysHorizontal(polys: Poly[], leafW: number): Poly[] {
   return polys.map((p) => [...p].reverse().map(([x, y]) => [leafW - x, y] as Pt));
 }
 
-// --- GESTION LOCALE DES CODES ADMIN (SANS SUPABASE) ---
 type AdminManagedCode = {
   id: string;
   code: string;
   scope: "platform" | "export";
   label: string;
-  maxUses: number | null; // null = illimité
+  maxUses: number | null;
   usedCount: number;
   active: boolean;
   createdAt: string;
@@ -593,7 +591,6 @@ function checkAndConsumeAdminCode(codeInput: string, scope: "platform" | "export
   return true;
 }
 
-// --- TYPES ET CONSTANTES DE SAUVEGARDE ---
 type SourceTabId = "image" | "text" | "library" | "custom" | "draw" | "vector_import";
 
 type ProjectSnapshot = {
@@ -686,6 +683,26 @@ function App() {
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
   const [importedVectorName, setImportedVectorName] = useState<string | null>(null);
   const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
+
+  // --- LARGEUR REDIMENSIONNABLE DU PANNEAU GAUCHE ---
+  const [sidebarWidth, setSidebarWidth] = useState(460);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    function onMove(e: PointerEvent) {
+      setSidebarWidth(Math.max(340, Math.min(720, e.clientX)));
+    }
+    function onUp() {
+      setResizingSidebar(false);
+    }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [resizingSidebar]);
 
   // --- ÉTATS SAUVEGARDE AUTOMATIQUE & BIBLIOTHÈQUE PROJETS ---
   const [savedProjects, setSavedProjects] = useState<SavedProjectEntry[]>([]);
@@ -1116,7 +1133,6 @@ function App() {
 
   useEffect(() => {
     if (sourceTab !== "draw") return;
-    // En mode Pont de maintien, ne pas effacer un motif déjà chargé (ex. Texte, Catalogue, DXF)
     if (drawTool === "bridge" && drawnBasePolys.length === 0 && trace) return;
     if (drawnBasePolys.length === 0) {
       setTrace(null);
@@ -1180,10 +1196,8 @@ function App() {
         const l = 0.299 * id.data[i]! + 0.587 * id.data[i + 1]! + 0.114 * id.data[i + 2]!;
         let isDark = l < threshold;
         if (invert) isDark = !isDark;
-        id.data[i] = isDark ? 15 : 203;
-        id.data[i + 1] = isDark ? 23 : 213;
-        id.data[i + 2] = isDark ? 42 : 225;
-        id.data[i + 3] = 255;
+        const v = isDark ? 0 : 255;
+        id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255;
       }
       ctx.putImageData(id, 0, 0);
       setBwPreview(c.toDataURL("image/png"));
@@ -1194,7 +1208,6 @@ function App() {
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair && !isDoubleLeaf ? angle : 0;
 
-  // Miroir automatique des ponts de maintien si symétrie X/Y active dans Dessiner
   const effectiveBridges = useMemo(() => {
     let list = [...bridges];
     if (sourceTab === "draw" && drawMirrorX) {
@@ -1274,7 +1287,6 @@ function App() {
   const estimatedCutCost = Math.round(totalCutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
 
-  // --- IMPORT EXTERNE DXF / SVG ---
   async function handleVectorFileImport(file?: File) {
     if (!file) return;
     setBusy("Lecture du fichier vectoriel DXF / SVG…");
@@ -1299,7 +1311,6 @@ function App() {
     setBusy(null);
   }
 
-  // --- GESTIONNAIRES DE DESSIN, PONT DE MAINTIEN, REDIMENSIONNEMENT & ROTATION ---
   function snapInnerPt(rawInner: Pt): Pt {
     let [x, y] = rawInner;
     if (drawSnapMm > 0 && drawTool !== "bridge") {
@@ -1365,7 +1376,6 @@ function App() {
     const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
     const pt = snapInnerPt(rawInner);
 
-    // Outil Pont de maintien (Bridge Tool) : fonctionne sur tout motif
     if (drawTool === "bridge") {
       if (!bridgeStartPt) {
         setBridgeStartPt(pt);
@@ -1619,7 +1629,6 @@ function App() {
     });
   }
 
-  // --- RÉPÉTITION EN GRILLE OU EN CERCLE (ARRAY) ---
   function applyArrayDuplication() {
     if (selectedIndices.length === 0) return;
     const sourcePolys = selectedIndices
@@ -1731,7 +1740,6 @@ function App() {
     setTrace(null);
   }
 
-  // --- FONCTIONS ADMIN CODES ---
   function handleAdminUnlock(e: React.FormEvent) {
     e.preventDefault();
     if (adminMasterInput.trim().toUpperCase() === ADMIN_MASTER_SECRET) {
@@ -2176,7 +2184,7 @@ function App() {
       </tr>
       <tr class="total">
         <td colspan="3">TOTAL ESTIMÉ HORS POSE</td>
-        <td class="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
+        <td className="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
       </tr>
     </tbody>
   </table>
@@ -2216,7 +2224,6 @@ function App() {
 
   const isDirectDrawActive = studioStep === "motif" && sourceTab === "draw" && !clientShowcaseMode;
 
-  // --- ÉCRAN DE CONNEXION CLAIR & PROFESSIONNEL ---
   if (!isUnlocked) {
     return (
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-slate-100 via-orange-50/40 to-slate-200 p-4 font-sans text-slate-900">
@@ -2324,7 +2331,6 @@ function App() {
               </form>
             ) : (
               <div className="space-y-4">
-                {/* Formulaire de création rapide de code */}
                 <form onSubmit={createNewAdminCode} className="grid grid-cols-1 gap-2.5 rounded-xl border border-orange-200 bg-orange-50/60 p-3.5 sm:grid-cols-12">
                   <div className="sm:col-span-3">
                     <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Type de code</label>
@@ -2378,7 +2384,6 @@ function App() {
                   </div>
                 </form>
 
-                {/* Liste des codes créés */}
                 <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                   {adminCodes.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500">
@@ -2684,7 +2689,6 @@ function App() {
           </div>
         </div>
 
-        {/* Résumé rapide au centre */}
         <div className="hidden items-center gap-3.5 rounded-full border border-slate-200 bg-slate-50 px-4 py-1 font-mono text-xs text-slate-600 xl:flex">
           <span>
             {isDoubleLeaf ? "Portail 2V :" : "Ouvrage :"}{" "}
@@ -2696,7 +2700,6 @@ function App() {
           <span>Poids net : <strong className="text-orange-600">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
 
-        {/* Boutons Admin, Projets & Exportation */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
@@ -2742,12 +2745,19 @@ function App() {
         </div>
       </header>
 
-      {/* --- ESPACE PRINCIPAL : PALETTE À GAUCHE + GRAND PLAN DE DESSIN & CAO À DROITE --- */}
-      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[365px_1fr]"}`}>
-        {/* PANNEAU GAUCHE */}
+      {/* --- ESPACE PRINCIPAL : PANNEAU GAUCHE ÉTIRABLE + SÉPARATEUR + GRAND PLAN CAO --- */}
+      <div
+        style={
+          !clientShowcaseMode
+            ? ({ "--sb-w": `${sidebarWidth}px` } as React.CSSProperties)
+            : undefined
+        }
+        className={`grid min-h-0 flex-1 ${
+          clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[var(--sb-w)_6px_1fr]"
+        }`}
+      >
         {!clientShowcaseMode && (
           <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
-            {/* Navigation des 3 étapes */}
             <div className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-slate-100/80 p-1.5">
               <button
                 onClick={() => setStudioStep("motif")}
@@ -2784,9 +2794,7 @@ function App() {
               </button>
             </div>
 
-            {/* CONTENU DE L'ÉTAPE ACTIVE */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
               {studioStep === "motif" && (
                 <>
                   <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
@@ -2812,7 +2820,6 @@ function App() {
                     ))}
                   </div>
 
-                  {/* --- IMPORT EXTERNE DXF / SVG --- */}
                   {sourceTab === "vector_import" && (
                     <div className="space-y-3 text-xs">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
@@ -2866,7 +2873,6 @@ function App() {
                     </div>
                   )}
 
-                  {/* --- PALETTE D'OUTILS : DESSINER, PONTS DE MAINTIEN, REDIMENSIONNER, PIVOTER & ARRAY --- */}
                   {sourceTab === "draw" && (
                     <div className="space-y-3 text-xs">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
@@ -2874,7 +2880,6 @@ function App() {
                         Zone utile : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
                       </div>
 
-                      {/* Outils */}
                       <div className="space-y-1">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Outil actif
@@ -2914,7 +2919,6 @@ function App() {
                         </div>
                       </div>
 
-                      {/* Panneau dédié à l'outil Pont de maintien (Bridge Tool) */}
                       {drawTool === "bridge" && (
                         <div className="space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950">
                           <div className="flex items-center justify-between">
@@ -2973,7 +2977,6 @@ function App() {
                         </button>
                       )}
 
-                      {/* Actions sur sélection */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -3009,7 +3012,6 @@ function App() {
                         </div>
                       </div>
 
-                      {/* Répétition en Grille ou en Cercle (Array) */}
                       <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-indigo-800">
@@ -3139,7 +3141,6 @@ function App() {
                         </button>
                       </div>
 
-                      {/* Symétrie et repères */}
                       <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Symétrie & Repères mm
@@ -3197,7 +3198,6 @@ function App() {
                         </div>
                       </div>
 
-                      {/* Liste des objets dessinés */}
                       {drawnBasePolys.length > 0 && (
                         <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -3426,7 +3426,6 @@ function App() {
                 </>
               )}
 
-              {/* ==================== ÉTAPE 2 : TÔLE, PORTAIL 2 BATTANTS & CNC ==================== */}
               {studioStep === "sheet" && (
                 <div className="space-y-4 text-xs">
                   <div className="space-y-2.5 rounded-xl border border-orange-200 bg-orange-50/70 p-3.5">
@@ -3665,7 +3664,6 @@ function App() {
                 </div>
               )}
 
-              {/* ==================== ÉTAPE 3 : CHIFFRAGE & DEVIS ==================== */}
               {studioStep === "quote" && (
                 <div className="space-y-4 text-xs">
                   <div className="grid grid-cols-2 gap-2 font-mono">
@@ -3728,9 +3726,25 @@ function App() {
           </aside>
         )}
 
+        {/* --- POIGNÉE DE REDIMENSIONNEMENT DU PANNEAU GAUCHE --- */}
+        {!clientShowcaseMode && (
+          <div
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setResizingSidebar(true);
+            }}
+            onDoubleClick={() => setSidebarWidth((w) => (w > 480 ? 460 : 580))}
+            title="Glisser pour élargir ou rétrécir le panneau (Double-clic pour basculer)"
+            className={`hidden lg:flex cursor-col-resize items-center justify-center transition-colors select-none ${
+              resizingSidebar ? "bg-orange-500" : "bg-slate-200 hover:bg-orange-400"
+            }`}
+          >
+            <div className="h-10 w-1 rounded-full bg-white/80" />
+          </div>
+        )}
+
         {/* ==================== ZONE CENTRALE UNIFIÉE : DESSIN DIRECT & CAO 1:1 ==================== */}
         <main className="relative flex min-h-0 flex-col bg-slate-100 p-3 sm:p-4">
-          {/* Barre d'outils flottante claire */}
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-600 shadow-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[11px] font-semibold text-slate-500">Rendu métal :</span>
@@ -3796,7 +3810,6 @@ function App() {
             </div>
           </div>
 
-          {/* Canvas SVG principal */}
           <div
             style={
               lightBackdrop
@@ -3872,7 +3885,6 @@ function App() {
               </div>
             )}
 
-            {/* Bandeau de télémétrie en bas du plan */}
             <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/95 px-3.5 py-2 font-mono text-[11px] text-slate-600 shadow-sm backdrop-blur">
               <div className="flex flex-wrap items-center gap-3">
                 <span>Échelle <strong className="text-slate-900">1:1 (mm)</strong></span>
@@ -4098,7 +4110,6 @@ function Preview({
         </marker>
       </defs>
 
-      {/* --- VANTAIL GAUCHE (OU VANTAIL UNIQUE) --- */}
       <path
         d={polyToPath(layout.outer) + layout.cuts.map(polyToPath).join("")}
         fillRule="evenodd"
@@ -4119,7 +4130,6 @@ function Preview({
           />
         );
       })}
-      {/* Ponts de maintien fusionnés en métal sur le vantail gauche */}
       {layout.bridgePolys.map((bp, idx) => (
         <path
           key={`br-l-${idx}`}
@@ -4140,7 +4150,6 @@ function Preview({
         />
       )}
 
-      {/* --- VANTAIL DROIT EN SYMÉTRIE MIROIR (MODE PORTAIL 2 BATTANTS) --- */}
       {isDoubleLeaf && (
         <g transform={`translate(${rightOffset}, 0)`}>
           <path
@@ -4185,7 +4194,6 @@ function Preview({
         </g>
       )}
 
-      {/* --- CALQUE INTERACTIF DE DESSIN, PONTS, REDIMENSIONNEMENT & ROTATION --- */}
       {directDraw && (
         <g transform={`translate(${margin}, ${margin})`}>
           <g className="pointer-events-none">
@@ -4230,7 +4238,6 @@ function Preview({
               </g>
             )}
 
-            {/* Aperçu du pont de maintien en cours de pose */}
             {directDraw.previewBridgePoly && (
               <path
                 d={polyToPath(directDraw.previewBridgePoly)}
@@ -4250,7 +4257,6 @@ function Preview({
               />
             )}
 
-            {/* Surlignage bleu des formes sélectionnées */}
             {directDraw.basePolys.map((p, idx) => {
               if (!directDraw.selectedIndices.includes(idx)) return null;
               return (
@@ -4264,7 +4270,6 @@ function Preview({
               );
             })}
 
-            {/* Aperçu forme en cours de tracé */}
             {directDraw.previewDragPoly && (
               <path
                 d={polyToPath(directDraw.previewDragPoly)}
@@ -4275,7 +4280,6 @@ function Preview({
               />
             )}
 
-            {/* Aperçu polygone ou main levée en cours */}
             {directDraw.draftPoly.length > 0 && (
               <>
                 <polyline
@@ -4304,7 +4308,6 @@ function Preview({
             )}
           </g>
 
-          {/* POIGNÉES INTERACTIVES DE REDIMENSIONNEMENT (4 ANGLES) & ROTATION (CERCLE VERT) */}
           {directDraw.tool === "select" && selectedGroupBounds && (
             <g>
               <rect
@@ -4385,7 +4388,6 @@ function Preview({
         </g>
       )}
 
-      {/* --- COTES TECHNIQUES --- */}
       <g fill={dimColor} stroke={dimColor} className="font-mono" fontSize={fs} strokeWidth={sw}>
         {isDoubleLeaf ? (
           <>
