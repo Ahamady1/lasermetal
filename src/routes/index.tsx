@@ -152,6 +152,97 @@ async function warpPerspective(srcUrl: string, cornersNorm: Pt[]): Promise<strin
   return dCanvas.toDataURL("image/png");
 }
 
+/** Génère des ajours décoratifs périmétriques (liserés / chaîne géométrique) autour de la tôle. */
+function buildDecorativeBorderPolys(
+  w: number,
+  h: number,
+  margin: number,
+  style: "none" | "slots" | "double_slots" | "diamonds",
+  angleDeg: number,
+): Poly[] {
+  if (style === "none" || margin < 18) return [];
+  const t = Math.tan((Math.max(0, Math.min(60, angleDeg)) * Math.PI) / 180);
+  const shear = ([x, y]: Pt): Pt => [x, y + (w - x) * t];
+
+  const bandCenter = margin * 0.52;
+  const bandThick = Math.max(4, Math.min(10, margin * 0.22));
+  const polys: Poly[] = [];
+
+  const addRectSlot = (x0: number, y0: number, x1: number, y1: number) => {
+    if (x1 - x0 < 4 || y1 - y0 < 4) return;
+    polys.push(
+      [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ].map((pt) => shear(pt as Pt)),
+    );
+  };
+
+  if (style === "slots" || style === "double_slots") {
+    const slotLen = 85;
+    const gap = 22;
+    const step = slotLen + gap;
+    const startX = bandCenter + bandThick;
+    const endX = w - bandCenter - bandThick;
+    const cols = Math.max(1, Math.floor((endX - startX + gap) / step));
+    const actualStepX = (endX - startX + gap) / cols;
+
+    for (let c = 0; c < cols; c++) {
+      const x0 = startX + c * actualStepX;
+      const x1 = x0 + actualStepX - gap;
+      addRectSlot(x0, bandCenter - bandThick / 2, x1, bandCenter + bandThick / 2);
+      addRectSlot(x0, h - bandCenter - bandThick / 2, x1, h - bandCenter + bandThick / 2);
+      if (style === "double_slots" && margin >= 34) {
+        const innerC = bandCenter + bandThick * 1.45;
+        addRectSlot(x0 + 8, innerC - bandThick * 0.35, x1 - 8, innerC + bandThick * 0.35);
+        addRectSlot(x0 + 8, h - innerC - bandThick * 0.35, x1 - 8, h - innerC + bandThick * 0.35);
+      }
+    }
+
+    const startY = bandCenter + bandThick;
+    const endY = h - bandCenter - bandThick;
+    const rows = Math.max(1, Math.floor((endY - startY + gap) / step));
+    const actualStepY = (endY - startY + gap) / rows;
+    for (let r = 0; r < rows; r++) {
+      const y0 = startY + r * actualStepY;
+      const y1 = y0 + actualStepY - gap;
+      addRectSlot(bandCenter - bandThick / 2, y0, bandCenter + bandThick / 2, y1);
+      addRectSlot(w - bandCenter - bandThick / 2, y0, w - bandCenter + bandThick / 2, y1);
+    }
+  } else if (style === "diamonds") {
+    const r = Math.max(5, Math.min(11, margin * 0.24));
+    const step = r * 3.4;
+    const addDiamond = (cx: number, cy: number) => {
+      polys.push(
+        [
+          [cx, cy - r],
+          [cx + r * 1.25, cy],
+          [cx, cy + r],
+          [cx - r * 1.25, cy],
+        ].map((pt) => shear(pt as Pt)),
+      );
+    };
+    const countX = Math.max(2, Math.floor((w - 2 * bandCenter) / step));
+    const stepX = (w - 2 * bandCenter) / countX;
+    for (let i = 0; i <= countX; i++) {
+      const x = bandCenter + i * stepX;
+      addDiamond(x, bandCenter);
+      addDiamond(x, h - bandCenter);
+    }
+    const countY = Math.max(2, Math.floor((h - 2 * bandCenter) / step));
+    const stepY = (h - 2 * bandCenter) / countY;
+    for (let j = 1; j < countY; j++) {
+      const y = bandCenter + j * stepY;
+      addDiamond(bandCenter, y);
+      addDiamond(w - bandCenter, y);
+    }
+  }
+
+  return polys;
+}
+
 function App() {
   // --- SÉCURITÉ & CODES D'ACCÈS ---
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -176,6 +267,7 @@ function App() {
   const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom">("custom");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
+  const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
 
   // --- ÉTATS IMAGE / VECTORISATION ---
   const [source, setSource] = useState<string | null>(null);
@@ -203,7 +295,8 @@ function App() {
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
   const [angle, setAngle] = useState(0);
-  const [margin, setMargin] = useState(30);
+  const [margin, setMargin] = useState(35);
+  const [borderStyle, setBorderStyle] = useState<"none" | "slots" | "double_slots" | "diamonds">("none");
   const [mode, setMode] = useState<"stretch" | "fit" | "tile">("fit");
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
@@ -282,10 +375,24 @@ function App() {
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair ? angle : 0;
 
-  const layout = useMemo(
+  const baseLayout = useMemo(
     () => computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, { w, h, margin, mode, tileW, angleDeg: effAngle }),
     [trace, w, h, margin, mode, tileW, effAngle],
   );
+
+  const borderPolys = useMemo(
+    () => (trace ? buildDecorativeBorderPolys(w, h, margin, borderStyle, effAngle) : []),
+    [trace, w, h, margin, borderStyle, effAngle],
+  );
+
+  const layout = useMemo(() => {
+    if (borderPolys.length === 0) return baseLayout;
+    return {
+      ...baseLayout,
+      cuts: [...baseLayout.cuts, ...borderPolys],
+    };
+  }, [baseLayout, borderPolys]);
+
   const stats = sheetStats(w, h, thick, layout.cutoutAreaM2);
 
   const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
@@ -607,17 +714,17 @@ function App() {
   // --- ÉCRAN DE CONNEXION REDESIGNÉ ---
   if (!isUnlocked) {
     return (
-      <div className="blueprint relative flex min-h-screen items-center justify-center overflow-hidden p-4 font-sans text-foreground">
-        <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-primary/15 blur-3xl" />
-        <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-slate-950/90 p-7 shadow-2xl backdrop-blur-xl">
+      <div className="blueprint relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-100">
+        <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
+        <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-slate-900/95 p-7 shadow-2xl backdrop-blur-xl">
           <div className="mb-6 flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-primary/40 bg-gradient-to-br from-primary/25 to-primary/5 shadow-inner">
-              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-primary shadow-[0_0_16px_#f97316]" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-orange-500/40 bg-gradient-to-br from-orange-500/25 to-orange-500/5 shadow-inner">
+              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-orange-500 shadow-[0_0_16px_#f97316]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black tracking-tight text-white">LaserMetal <span className="text-primary">Pro</span></h1>
-                <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                <h1 className="text-xl font-black tracking-tight text-white">LaserMetal <span className="text-orange-500">Pro</span></h1>
+                <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-400">
                   CAO/FAO
                 </span>
               </div>
@@ -632,7 +739,7 @@ function App() {
               </label>
               <input
                 type="password"
-                className="w-full rounded-xl border border-white/10 bg-slate-900/90 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-white uppercase outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-white uppercase outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-500/25"
                 placeholder="••••••••••••"
                 value={loginCode}
                 onChange={(e) => setLoginCode(e.target.value)}
@@ -646,7 +753,7 @@ function App() {
             )}
             <button
               type="submit"
-              className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-orange-500/20 transition hover:brightness-110 active:scale-[0.99]"
+              className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-orange-500/25 transition hover:brightness-110 active:scale-[0.99]"
             >
               Ouvrir le studio CNC
             </button>
@@ -668,7 +775,7 @@ function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-primary">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-orange-400">
                 Validation Export {pendingExport.toUpperCase()}
               </span>
               <button
@@ -687,7 +794,7 @@ function App() {
             <form onSubmit={confirmProtectedExport} className="space-y-3.5">
               <input
                 type="password"
-                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-center font-mono text-base tracking-widest text-white uppercase outline-none focus:border-primary"
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-center font-mono text-base tracking-widest text-white uppercase outline-none focus:border-orange-500"
                 placeholder="CODE EXPORT"
                 value={exportCodeInput}
                 onChange={(e) => setExportCodeInput(e.target.value)}
@@ -698,7 +805,7 @@ function App() {
                   type="checkbox"
                   checked={rememberExportSession}
                   onChange={(e) => setRememberExportSession(e.target.checked)}
-                  className="accent-primary"
+                  className="accent-orange-500"
                 />
                 <span>Mémoriser le code pour cette session</span>
               </label>
@@ -717,7 +824,7 @@ function App() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-primary py-2 text-xs font-bold text-slate-950 hover:brightness-110"
+                  className="rounded-xl bg-orange-500 py-2 text-xs font-bold text-slate-950 hover:brightness-110"
                 >
                   Télécharger
                 </button>
@@ -730,16 +837,16 @@ function App() {
       {/* --- BARRE SUPÉRIEURE COMPACTE --- */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-900/95 px-4 backdrop-blur">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/40 bg-primary/15">
-            <div className="h-3.5 w-3.5 rotate-45 bg-primary shadow-[0_0_10px_#f97316]" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-orange-500/40 bg-orange-500/15">
+            <div className="h-3.5 w-3.5 rotate-45 bg-orange-500 shadow-[0_0_10px_#f97316]" />
           </div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-black tracking-tight text-white">LaserMetal <span className="text-primary">Pro</span></h1>
+            <h1 className="text-base font-black tracking-tight text-white">LaserMetal <span className="text-orange-500">Pro</span></h1>
             <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-400 sm:inline-block">
               CNC 1:1
             </span>
             {verifiedExportCode && (
-              <span className="hidden rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary md:inline-block">
+              <span className="hidden rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] text-orange-400 md:inline-block">
                 EXPORT ACTIF
               </span>
             )}
@@ -752,7 +859,7 @@ function App() {
           <span className="text-white/20">|</span>
           <span>Épaisseur : <strong className="text-white">{thick} mm</strong></span>
           <span className="text-white/20">|</span>
-          <span>Poids net : <strong className="text-primary">{stats.netWeight.toFixed(1)} kg</strong></span>
+          <span>Poids net : <strong className="text-orange-400">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
 
         {/* Boutons d'exportation */}
@@ -789,457 +896,484 @@ function App() {
       </header>
 
       {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL ORGANISÉ + ZONE CAO --- */}
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[390px_1fr]">
+      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[390px_1fr]"}`}>
         {/* PANNEAU GAUCHE AVEC ONGLETS D'ÉTAPES */}
-        <aside className="flex min-h-0 flex-col border-r border-white/10 bg-slate-900/70">
-          {/* Navigation des 3 étapes */}
-          <div className="grid grid-cols-3 border-b border-white/10 bg-slate-950/60 p-1.5 gap-1">
-            <button
-              onClick={() => setStudioStep("motif")}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
-                studioStep === "motif"
-                  ? "bg-primary text-slate-950 shadow"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "motif" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>1</span>
-              Motif
-            </button>
-            <button
-              onClick={() => setStudioStep("sheet")}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
-                studioStep === "sheet"
-                  ? "bg-primary text-slate-950 shadow"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "sheet" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>2</span>
-              Tôle & CNC
-            </button>
-            <button
-              onClick={() => setStudioStep("quote")}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
-                studioStep === "quote"
-                  ? "bg-primary text-slate-950 shadow"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${studioStep === "quote" ? "bg-slate-950 text-primary" : "bg-white/10"}`}>3</span>
-              Chiffrage
-            </button>
-          </div>
+        {!clientShowcaseMode && (
+          <aside className="flex min-h-0 flex-col border-r border-white/10 bg-slate-900/75">
+            {/* Navigation des 3 étapes */}
+            <div className="grid grid-cols-3 gap-1 border-b border-white/10 bg-slate-950/70 p-1.5">
+              <button
+                onClick={() => setStudioStep("motif")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                  studioStep === "motif"
+                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
+                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "motif" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>1</span>
+                Motif
+              </button>
+              <button
+                onClick={() => setStudioStep("sheet")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                  studioStep === "sheet"
+                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
+                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "sheet" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>2</span>
+                Tôle & CNC
+              </button>
+              <button
+                onClick={() => setStudioStep("quote")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                  studioStep === "quote"
+                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
+                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "quote" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>3</span>
+                Chiffrage
+              </button>
+            </div>
 
-          {/* CONTENU DE L'ÉTAPE ACTIVE */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
-            {studioStep === "motif" && (
-              <>
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 p-1.5">
-                  {[
-                    { id: "custom", label: "Sur Mesure ★" },
-                    { id: "library", label: "Catalogue (26)" },
-                    { id: "image", label: "Photo / Croquis" },
-                    { id: "text", label: "Texte Pochoir" },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      onClick={() => setSourceTab(tab.id as typeof sourceTab)}
-                      className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                        sourceTab === tab.id
-                          ? "bg-white/15 text-white shadow-sm"
-                          : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {sourceTab === "custom" && (
-                  <div className="space-y-2.5">
-                    <div className="rounded-xl border border-primary/25 bg-primary/10 px-3 py-2 text-[11px] leading-relaxed text-slate-200">
-                      Recalcul automatique sur <strong className="text-primary">{w} × {h} mm</strong> sans déformer les cercles ni les motifs.
-                    </div>
-                    <div className="space-y-2">
-                      {CUSTOM_AUTO_DESIGNS.map((item) => {
-                        const active = activeCustomId === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            onClick={() => applyCustomSizedMotif(item.id)}
-                            className={`w-full rounded-xl border p-3 text-left transition ${
-                              active
-                                ? "border-primary bg-primary/15 shadow-md shadow-primary/10"
-                                : "border-white/10 bg-slate-950/50 hover:border-white/25 hover:bg-slate-950"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-white">{item.label}</span>
-                              {active && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
-                            </div>
-                            <p className="mt-1 text-[11px] text-slate-400">{item.desc}</p>
-                          </button>
-                        );
-                      })}
-                    </div>
+            {/* CONTENU DE L'ÉTAPE ACTIVE */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
+              {studioStep === "motif" && (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 p-1.5">
+                    {[
+                      { id: "custom", label: "Sur Mesure ★" },
+                      { id: "library", label: "Catalogue (26)" },
+                      { id: "image", label: "Photo / Croquis" },
+                      { id: "text", label: "Texte Pochoir" },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setSourceTab(tab.id as typeof sourceTab)}
+                        className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                          sourceTab === tab.id
+                            ? "bg-white/15 text-white shadow-sm"
+                            : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                   </div>
-                )}
 
-                {sourceTab === "library" && (
-                  <div className="space-y-4">
-                    {["Haute Complexité / Prestige", "Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
-                      <div key={cat} className="space-y-1.5">
-                        <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">{cat}</div>
-                        {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => {
-                          const active = activeLibraryId === m.id;
+                  {sourceTab === "custom" && (
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-200">
+                        Recalcul automatique sur <strong className="text-orange-400">{w} × {h} mm</strong> sans déformer les cercles ni les motifs.
+                      </div>
+                      <div className="space-y-2">
+                        {CUSTOM_AUTO_DESIGNS.map((item) => {
+                          const active = activeCustomId === item.id;
                           return (
                             <button
-                              key={m.id}
-                              onClick={() => applyLibraryMotif(m.id)}
-                              className={`w-full rounded-xl border p-2.5 text-left transition ${
+                              key={item.id}
+                              onClick={() => applyCustomSizedMotif(item.id)}
+                              className={`w-full rounded-xl border p-3 text-left transition ${
                                 active
-                                  ? "border-primary bg-primary/15"
-                                  : "border-white/10 bg-slate-950/50 hover:border-white/25 hover:bg-slate-950"
+                                  ? "border-orange-500 bg-orange-500/15 shadow-md shadow-orange-500/10"
+                                  : "border-white/10 bg-slate-950/60 hover:border-white/25 hover:bg-slate-950"
                               }`}
                             >
-                              <div className="text-xs font-semibold text-white">{m.label}</div>
-                              <div className="mt-0.5 text-[11px] text-slate-400">{m.desc}</div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-white">{item.label}</span>
+                                {active && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
+                              </div>
+                              <p className="mt-1 text-[11px] text-slate-400">{item.desc}</p>
                             </button>
                           );
                         })}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    </div>
+                  )}
 
-                {sourceTab === "image" && (
-                  <div className="space-y-3">
-                    <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-slate-950/60 p-4 text-center transition hover:border-primary hover:bg-slate-950">
-                      <span className="text-xs font-bold text-white">
-                        {source ? "Changer l'image importée" : "+ Importer une photo ou un croquis"}
-                      </span>
-                      <span className="mt-1 text-[11px] text-slate-400">JPG, PNG, photo de portail ou dessin noir & blanc</span>
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-                    </label>
-
-                    {source && (
-                      <div className="space-y-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
-                        <p className="text-[11px] text-slate-300">1. Ajustez les 4 coins orange sur le motif :</p>
-                        <div
-                          ref={boxRef}
-                          onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
-                          onPointerUp={() => setDragIdx(null)}
-                          onPointerLeave={() => setDragIdx(null)}
-                          className="relative select-none overflow-hidden rounded-lg border border-white/10 bg-black touch-none"
-                        >
-                          <img src={source} alt="Original" className="block w-full pointer-events-none" />
-                          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-                            <polygon
-                              points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-                              fill="rgba(249,115,22,0.14)"
-                              stroke="#f97316"
-                              strokeWidth="0.7"
-                            />
-                          </svg>
-                          {corners.map(([nx, ny], idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
-                              style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
-                              className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-primary text-[10px] font-bold text-slate-950 shadow"
-                            >
-                              {idx + 1}
-                            </button>
-                          ))}
+                  {sourceTab === "library" && (
+                    <div className="space-y-4">
+                      {["Haute Complexité / Prestige", "Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
+                        <div key={cat} className="space-y-1.5">
+                          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">{cat}</div>
+                          {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => {
+                            const active = activeLibraryId === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                onClick={() => applyLibraryMotif(m.id)}
+                                className={`w-full rounded-xl border p-2.5 text-left transition ${
+                                  active
+                                    ? "border-orange-500 bg-orange-500/15"
+                                    : "border-white/10 bg-slate-950/60 hover:border-white/25 hover:bg-slate-950"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-white">{m.label}</span>
+                                  {active && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-slate-400">{m.desc}</div>
+                              </button>
+                            );
+                          })}
                         </div>
+                      ))}
+                    </div>
+                  )}
 
-                        <div className="grid grid-cols-2 gap-2">
-                          <button className="rounded-lg bg-white/10 py-1.5 text-xs font-semibold text-white hover:bg-white/15" disabled={!!busy} onClick={applyRectify}>
-                            Redresser 4 coins
-                          </button>
-                          <button className="rounded-lg border border-white/10 py-1.5 text-xs text-slate-400 hover:text-white" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>
-                            Réinitialiser
-                          </button>
-                        </div>
+                  {sourceTab === "image" && (
+                    <div className="space-y-3">
+                      <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-slate-950/60 p-4 text-center transition hover:border-orange-500 hover:bg-slate-950">
+                        <span className="text-xs font-bold text-white">
+                          {source ? "Changer l'image importée" : "+ Importer une photo ou un croquis"}
+                        </span>
+                        <span className="mt-1 text-[11px] text-slate-400">JPG, PNG, photo de portail ou dessin noir & blanc</span>
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+                      </label>
 
-                        {bwPreview && (
-                          <div className="pt-1">
-                            <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
-                              <span>Aperçu découpe (sombre = ajour)</span>
-                              {rectified && <span className="text-emerald-400">Redressé ✓</span>}
-                            </div>
-                            <img src={bwPreview} alt="Aperçu N&B" className="max-h-32 w-full rounded-lg border border-white/10 bg-slate-900 object-contain" />
+                      {source && (
+                        <div className="space-y-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
+                          <p className="text-[11px] text-slate-300">1. Ajustez les 4 coins orange sur le motif :</p>
+                          <div
+                            ref={boxRef}
+                            onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
+                            onPointerUp={() => setDragIdx(null)}
+                            onPointerLeave={() => setDragIdx(null)}
+                            className="relative select-none overflow-hidden rounded-lg border border-white/10 bg-black touch-none"
+                          >
+                            <img src={source} alt="Original" className="block w-full pointer-events-none" />
+                            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                              <polygon
+                                points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+                                fill="rgba(249,115,22,0.14)"
+                                stroke="#f97316"
+                                strokeWidth="0.7"
+                              />
+                            </svg>
+                            {corners.map(([nx, ny], idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
+                                style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
+                                className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-orange-500 text-[10px] font-bold text-slate-950 shadow"
+                              >
+                                {idx + 1}
+                              </button>
+                            ))}
                           </div>
-                        )}
-                      </div>
-                    )}
 
-                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px]">
-                          <span className="text-slate-400">Seuil noir / blanc</span>
-                          <span className="font-mono text-white">{threshold}</span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button className="rounded-lg bg-white/10 py-1.5 text-xs font-semibold text-white hover:bg-white/15" disabled={!!busy} onClick={applyRectify}>
+                              Redresser 4 coins
+                            </button>
+                            <button className="rounded-lg border border-white/10 py-1.5 text-xs text-slate-400 hover:text-white" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>
+                              Réinitialiser
+                            </button>
+                          </div>
+
+                          {bwPreview && (
+                            <div className="pt-1">
+                              <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+                                <span>Aperçu découpe (sombre = ajour)</span>
+                                {rectified && <span className="text-emerald-400">Redressé ✓</span>}
+                              </div>
+                              <img src={bwPreview} alt="Aperçu N&B" className="max-h-32 w-full rounded-lg border border-white/10 bg-slate-900 object-contain" />
+                            </div>
+                          )}
                         </div>
-                        <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-primary" />
-                      </div>
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px]">
-                          <span className="text-slate-400">Lissage des courbes</span>
-                          <span className="font-mono text-white">{smoothLevel} px</span>
+                      )}
+
+                      <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span className="text-slate-400">Seuil noir / blanc</span>
+                            <span className="font-mono text-white">{threshold}</span>
+                          </div>
+                          <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-orange-500" />
                         </div>
-                        <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-primary" />
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span className="text-slate-400">Lissage des courbes</span>
+                            <span className="font-mono text-white">{smoothLevel} px</span>
+                          </div>
+                          <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-orange-500" />
+                        </div>
+                        <div className="space-y-1.5 border-t border-white/10 pt-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                            <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-orange-500" />
+                            <span>Inverser noir / blanc (ajours)</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                            <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-orange-500" />
+                            <span>Symétrie Gauche / Droite</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+                            <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-orange-500" />
+                            <span>Symétrie Haut / Bas</span>
+                          </label>
+                        </div>
+                        <button
+                          className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                          disabled={!source || !!busy}
+                          onClick={vectorize}
+                        >
+                          Vectoriser le motif
+                        </button>
                       </div>
-                      <div className="space-y-1.5 border-t border-white/10 pt-2">
-                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                          <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-primary" />
-                          <span>Inverser noir / blanc (ajours)</span>
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                          <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-primary" />
-                          <span>Symétrie Gauche / Droite</span>
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                          <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-primary" />
-                          <span>Symétrie Haut / Bas</span>
-                        </label>
+                    </div>
+                  )}
+
+                  {sourceTab === "text" && (
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5 text-xs">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">Texte / Enseigne à découper</label>
+                        <input
+                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 font-bold text-white outline-none focus:border-orange-500"
+                          value={stencilText}
+                          onChange={(e) => setStencilText(e.target.value)}
+                          placeholder="Ex: AHT DESIGN"
+                        />
                       </div>
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/5 p-2.5 text-slate-300">
+                        <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-orange-500" />
+                        <span>Ponts pochoir automatiques (retient l'intérieur des lettres O, A, D, B…)</span>
+                      </label>
                       <button
-                        className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
-                        disabled={!source || !!busy}
-                        onClick={vectorize}
+                        className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 hover:brightness-110"
+                        onClick={applyStencilText}
                       >
-                        Vectoriser le motif
+                        Générer le tracé texte
                       </button>
                     </div>
-                  </div>
-                )}
-
-                {sourceTab === "text" && (
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5 text-xs">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Texte / Enseigne à découper</label>
-                      <input
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 font-bold text-white outline-none focus:border-primary"
-                        value={stencilText}
-                        onChange={(e) => setStencilText(e.target.value)}
-                        placeholder="Ex: AHT DESIGN"
-                      />
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/5 p-2.5 text-slate-300">
-                      <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-primary" />
-                      <span>Ponts pochoir automatiques (retient l'intérieur des lettres O, A, D, B…)</span>
-                    </label>
-                    <button
-                      className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 hover:brightness-110"
-                      onClick={applyStencilText}
-                    >
-                      Générer le tracé texte
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* ==================== ÉTAPE 2 : TÔLE & CNC ==================== */}
-            {studioStep === "sheet" && (
-              <div className="space-y-4 text-xs">
-                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Dimensions de l'ouvrage</div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Format standard</label>
-                    <select
-                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-white outline-none focus:border-primary"
-                      value={preset}
-                      onChange={(e) => pickPreset(e.target.value)}
-                    >
-                      {groups.map((g) => (
-                        <optgroup key={g} label={g}>
-                          {PRESETS.filter((p) => p.group === g).map((p) => (
-                            <option key={p.id} value={p.id}>{p.label}</option>
-                          ))}
-                        </optgroup>
-                      ))}
-                      <option value="custom">Format personnalisé</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Largeur (mm)</label>
-                      <input
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
-                        type="number"
-                        min={50}
-                        value={w}
-                        onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Hauteur (mm)</label>
-                      <input
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
-                        type="number"
-                        min={50}
-                        value={h}
-                        onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Cadre plein / marge de soudure (mm)</label>
-                    <input
-                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-primary"
-                      type="number"
-                      min={0}
-                      value={margin}
-                      onChange={(e) => setMargin(Math.max(0, +e.target.value))}
-                    />
-                  </div>
-
-                  {isStair && (
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-slate-400">Inclinaison escalier</span>
-                        <span className="font-mono text-primary">{angle}°</span>
-                      </div>
-                      <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-primary" />
-                    </div>
                   )}
-                </div>
+                </>
+              )}
 
-                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Placement & Découpe</div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Ajustement sur la tôle</label>
-                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
-                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "fit" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("fit")}>Proportionnel</button>
-                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "stretch" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("stretch")}>Remplir</button>
-                      <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "tile" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("tile")}>Mosaïque</button>
-                    </div>
-                  </div>
-
-                  {mode === "tile" && (
+              {/* ==================== ÉTAPE 2 : TÔLE & CNC ==================== */}
+              {studioStep === "sheet" && (
+                <div className="space-y-4 text-xs">
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Dimensions de l'ouvrage</div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Largeur d'un carreau (mm)</label>
-                      <input
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white"
-                        type="number"
-                        min={10}
-                        value={tileW}
-                        onChange={(e) => setTileW(Math.max(10, +e.target.value))}
-                      />
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Procédé CNC</label>
-                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
-                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "laser" ? "bg-primary text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("laser")}>Laser</button>
-                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "plasma" ? "bg-primary text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Épaisseur acier</label>
+                      <label className="mb-1 block text-[11px] text-slate-400">Format standard</label>
                       <select
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
-                        value={thick}
-                        onChange={(e) => setThick(+e.target.value)}
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-white outline-none focus:border-orange-500"
+                        value={preset}
+                        onChange={(e) => pickPreset(e.target.value)}
                       >
-                        {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
+                        {groups.map((g) => (
+                          <optgroup key={g} label={g}>
+                            {PRESETS.filter((p) => p.group === g).map((p) => (
+                              <option key={p.id} value={p.id}>{p.label}</option>
+                            ))}
+                          </optgroup>
+                        ))}
+                        <option value="custom">Format personnalisé</option>
                       </select>
                     </div>
-                  </div>
 
-                  {machineType === "plasma" && layout.cuts.length > 180 && (
-                    <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-300">
-                      ⚡ Mode Plasma ({layout.cuts.length} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
-                    </p>
-                  )}
-                </div>
-
-                {trace && (
-                  <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
-                    {layout.floatingIndices.length > 0 ? (
-                      <div className="space-y-1.5">
-                        <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s)</div>
-                        <p className="text-[11px] opacity-90">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
-                        <label className="flex cursor-pointer items-center gap-2 pt-1">
-                          <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-500" />
-                          <span>Surligner en rouge sur le plan</span>
-                        </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Largeur (mm)</label>
+                        <input
+                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          type="number"
+                          min={50}
+                          value={w}
+                          onChange={(e) => { setW(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
+                        />
                       </div>
-                    ) : (
-                      <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante.</div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Hauteur (mm)</label>
+                        <input
+                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          type="number"
+                          min={50}
+                          value={h}
+                          onChange={(e) => { setH(Math.max(1, +e.target.value)); setPreset((p) => (PRESETS.find((x) => x.id === p)?.stair ? p : "custom")); }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Cadre plein / marge de soudure (mm)</label>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                        type="number"
+                        min={0}
+                        value={margin}
+                        onChange={(e) => setMargin(Math.max(0, +e.target.value))}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Bordure décorative périmétrique</label>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
+                        {[
+                          { id: "none", label: "Aucune" },
+                          { id: "slots", label: "Liseré simple" },
+                          { id: "double_slots", label: "Double filet" },
+                          { id: "diamonds", label: "Losanges" },
+                        ].map((b) => (
+                          <button
+                            key={b.id}
+                            onClick={() => setBorderStyle(b.id as typeof borderStyle)}
+                            className={`rounded-md py-1.5 text-[11px] font-semibold transition ${
+                              borderStyle === b.id ? "bg-orange-500 text-slate-950" : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            {b.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {isStair && (
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span className="text-slate-400">Inclinaison escalier</span>
+                          <span className="font-mono text-orange-400">{angle}°</span>
+                        </div>
+                        <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-orange-500" />
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
-            )}
 
-            {/* ==================== ÉTAPE 3 : CHIFFRAGE & DEVIS ==================== */}
-            {studioStep === "quote" && (
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-2 font-mono">
-                  <Stat k="Poids brut" v={`${stats.grossWeight.toFixed(1)} kg`} />
-                  <Stat k="Poids net" v={`${stats.netWeight.toFixed(1)} kg`} hi />
-                  <Stat k="Longueur coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
-                  <Stat k="Ajourage" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
-                </div>
-
-                <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-primary">Paramètres du devis (FCFA)</div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Nom de votre atelier</label>
-                    <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Client / Chantier (optionnel)</label>
-                    <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Placement & Découpe</div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Acier (FCFA/kg)</label>
-                      <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                      <label className="mb-1 block text-[11px] text-slate-400">Ajustement sur la tôle</label>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
+                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "fit" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("fit")}>Proportionnel</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "stretch" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("stretch")}>Remplir</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "tile" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("tile")}>Mosaïque</button>
+                      </div>
+                    </div>
+
+                    {mode === "tile" && (
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Largeur d'un carreau (mm)</label>
+                        <input
+                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white"
+                          type="number"
+                          min={10}
+                          value={tileW}
+                          onChange={(e) => setTileW(Math.max(10, +e.target.value))}
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Procédé CNC</label>
+                        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
+                          <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "laser" ? "bg-orange-500 text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("laser")}>Laser</button>
+                          <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "plasma" ? "bg-orange-500 text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Épaisseur acier</label>
+                        <select
+                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                          value={thick}
+                          onChange={(e) => setThick(+e.target.value)}
+                        >
+                          {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
+                        </select>
+                      </div>
+                    </div>
+
+                    {machineType === "plasma" && layout.cuts.length > 180 && (
+                      <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-300">
+                        ⚡ Mode Plasma ({layout.cuts.length} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
+                      </p>
+                    )}
+                  </div>
+
+                  {trace && (
+                    <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
+                      {layout.floatingIndices.length > 0 ? (
+                        <div className="space-y-1.5">
+                          <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s)</div>
+                          <p className="text-[11px] opacity-90">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
+                          <label className="flex cursor-pointer items-center gap-2 pt-1">
+                            <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-500" />
+                            <span>Surligner en rouge sur le plan</span>
+                          </label>
+                        </div>
+                      ) : (
+                        <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ==================== ÉTAPE 3 : CHIFFRAGE & DEVIS ==================== */}
+              {studioStep === "quote" && (
+                <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 gap-2 font-mono">
+                    <Stat k="Poids brut" v={`${stats.grossWeight.toFixed(1)} kg`} />
+                    <Stat k="Poids net" v={`${stats.netWeight.toFixed(1)} kg`} hi />
+                    <Stat k="Longueur coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
+                    <Stat k="Ajourage" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Paramètres du devis (FCFA)</div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Nom de votre atelier</label>
+                      <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Coupe (FCFA/m)</label>
-                      <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                      <label className="mb-1 block text-[11px] text-slate-400">Client / Chantier (optionnel)</label>
+                      <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
                     </div>
-                  </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Acier (FCFA/kg)</label>
+                        <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">Coupe (FCFA/m)</label>
+                        <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                      </div>
+                    </div>
 
-                  <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 font-mono">
-                    <div className="flex justify-between text-[11px] text-slate-300">
-                      <span>Matière ({stats.grossWeight.toFixed(1)} kg) :</span>
-                      <span>{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
+                    <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 p-3 font-mono">
+                      <div className="flex justify-between text-[11px] text-slate-300">
+                        <span>Matière ({stats.grossWeight.toFixed(1)} kg) :</span>
+                        <span>{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
+                      </div>
+                      <div className="mt-1 flex justify-between text-[11px] text-slate-300">
+                        <span>Découpe ({layout.cutLengthMeters.toFixed(2)} m) :</span>
+                        <span>{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between border-t border-orange-500/25 pt-2 text-sm font-black text-orange-400">
+                        <span>TOTAL ESTIMÉ</span>
+                        <span>{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
+                      </div>
                     </div>
-                    <div className="mt-1 flex justify-between text-[11px] text-slate-300">
-                      <span>Découpe ({layout.cutLengthMeters.toFixed(2)} m) :</span>
-                      <span>{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
-                    </div>
-                    <div className="mt-2 flex items-center justify-between border-t border-primary/25 pt-2 text-sm font-black text-primary">
-                      <span>TOTAL ESTIMÉ</span>
-                      <span>{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
-                    </div>
-                  </div>
 
-                  <button
-                    className="w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
-                    disabled={!trace}
-                    onClick={() => requestProtectedExport("pdf")}
-                  >
-                    Générer la fiche devis PDF
-                  </button>
+                    <button
+                      className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                      disabled={!trace}
+                      onClick={() => requestProtectedExport("pdf")}
+                    >
+                      Générer la fiche devis PDF
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {busy && <p className="animate-pulse font-mono text-xs text-primary">{busy}</p>}
-            {err && <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">{err}</p>}
-          </div>
-        </aside>
+              {busy && <p className="animate-pulse font-mono text-xs text-orange-400">{busy}</p>}
+              {err && <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">{err}</p>}
+            </div>
+          </aside>
+        )}
 
         {/* ==================== ZONE CENTRALE CAO 1:1 ==================== */}
         <main className="blueprint relative flex min-h-0 flex-col p-3 sm:p-4">
@@ -1259,7 +1393,7 @@ function App() {
                   onClick={() => setMetalFinish(m.id as typeof metalFinish)}
                   className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition ${
                     metalFinish === m.id
-                      ? "bg-primary font-bold text-slate-950 shadow-sm"
+                      ? "bg-orange-500 font-bold text-slate-950 shadow-sm"
                       : "bg-white/5 text-slate-300 hover:bg-white/10"
                   }`}
                 >
@@ -1270,6 +1404,16 @@ function App() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setClientShowcaseMode((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  clientShowcaseMode
+                    ? "border-orange-500 bg-orange-500 text-slate-950"
+                    : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                {clientShowcaseMode ? "Quitter Vue Client" : "Vue Client"}
+              </button>
               <button
                 onClick={() => setLightBackdrop((v) => !v)}
                 className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10"
@@ -1282,7 +1426,7 @@ function App() {
                 <button className="px-2 py-0.5 text-slate-300 hover:text-white" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
               </div>
               {(previewZoom !== 1 || panOffset[0] !== 0 || panOffset[1] !== 0) && (
-                <button className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-primary hover:bg-white/10" onClick={resetView}>
+                <button className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-orange-400 hover:bg-white/10" onClick={resetView}>
                   Centrer
                 </button>
               )}
@@ -1310,7 +1454,7 @@ function App() {
                 <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-slate-900/90 p-5 shadow-2xl backdrop-blur">
                   <p className="text-sm font-bold text-white">Prêt pour la découpe CNC</p>
                   <p className="mt-1 text-xs text-slate-400">
-                    Sélectionnez un modèle dans l'onglet <strong className="text-primary">Sur Mesure ★</strong> ou <strong className="text-white">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
+                    Sélectionnez un modèle dans l'onglet <strong className="text-orange-400">Sur Mesure ★</strong> ou <strong className="text-white">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
                   </p>
                 </div>
               </div>
@@ -1325,7 +1469,7 @@ function App() {
                 <span>•</span>
                 <span>Coupe : <strong className="text-white">{layout.cutLengthMeters.toFixed(2)} m</strong></span>
                 <span>•</span>
-                <span>Devis : <strong className="text-primary">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
+                <span>Devis : <strong className="text-orange-400">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
               </div>
               <span className="hidden text-slate-400 sm:inline">Molette : zoomer · Glisser : déplacer</span>
             </div>
@@ -1340,7 +1484,7 @@ function Stat({ k, v, hi }: { k: string; v: string; hi?: boolean }) {
   return (
     <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
       <dt className="text-[10px] uppercase tracking-wider text-slate-400">{k}</dt>
-      <dd className={`mt-0.5 text-sm font-bold ${hi ? "text-primary" : "text-white"}`}>{v}</dd>
+      <dd className={`mt-0.5 text-sm font-bold ${hi ? "text-orange-400" : "text-white"}`}>{v}</dd>
     </div>
   );
 }
