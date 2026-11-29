@@ -361,7 +361,7 @@ function App() {
     return () => { cancelled = true; };
   }, [source, rectified, threshold, invert, symH, symV, sourceTab]);
 
-  // --- DEVIS & APERÇU ---
+  // --- DEVIS & APERÇU (MODE CLAIR PAR DÉFAUT) ---
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
   const [workshopName, setWorkshopName] = useState("AHT DESIGN — Atelier Tôlerie & CNC");
@@ -371,7 +371,7 @@ function App() {
   const [panOffset, setPanOffset] = useState<Pt>([0, 0]);
   const [highlightFragile, setHighlightFragile] = useState(true);
   const [metalFinish, setMetalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox">("steel");
-  const [lightBackdrop, setLightBackdrop] = useState(false);
+  const [lightBackdrop, setLightBackdrop] = useState(true);
 
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair ? angle : 0;
@@ -614,13 +614,13 @@ function App() {
 <style>
   * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
   body { margin: 0; padding: 28px; color: #0f172a; background: #fff; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #f97316; padding-bottom: 14px; margin-bottom: 18px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #ea580c; padding-bottom: 14px; margin-bottom: 18px; }
   .brand { font-size: 20px; font-weight: 900; color: #0f172a; }
   .sub { font-size: 12px; color: #475569; margin-top: 3px; }
   .meta { text-align: right; font-size: 12px; line-height: 1.5; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
   .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 12px; }
-  .box h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: #f97316; letter-spacing: 0.05em; }
+  .box h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: #ea580c; letter-spacing: 0.05em; }
   .plan { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; text-align: center; background: #f8fafc; margin-bottom: 18px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 18px; }
   th { background: #0f172a; color: #fff; text-align: left; padding: 8px 10px; }
@@ -712,35 +712,35 @@ function App() {
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
-  // --- ÉCRAN DE CONNEXION REDESIGNÉ ---
+  // --- ÉCRAN DE CONNEXION CLAIR & PROFESSIONNEL ---
   if (!isUnlocked) {
     return (
-      <div className="blueprint relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-100">
-        <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
-        <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-slate-900/95 p-7 shadow-2xl backdrop-blur-xl">
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-slate-100 via-orange-50/40 to-slate-200 p-4 font-sans text-slate-900">
+        <div className="pointer-events-none absolute -top-28 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-400/20 blur-3xl" />
+        <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
           <div className="mb-6 flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-orange-500/40 bg-gradient-to-br from-orange-500/25 to-orange-500/5 shadow-inner">
-              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-orange-500 shadow-[0_0_16px_#f97316]" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-orange-200 bg-orange-50 shadow-sm">
+              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-orange-600 shadow-[0_0_12px_rgba(234,88,12,0.5)]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black tracking-tight text-white">LaserMetal <span className="text-orange-500">Pro</span></h1>
-                <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-400">
+                <h1 className="text-xl font-black tracking-tight text-slate-900">LaserMetal <span className="text-orange-600">Pro</span></h1>
+                <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-orange-700">
                   CAO/FAO
                 </span>
               </div>
-              <p className="mt-0.5 font-mono text-xs text-slate-400">Studio Découpe Laser Fibre & Plasma</p>
+              <p className="mt-0.5 font-mono text-xs text-slate-500">Studio Découpe Laser Fibre & Plasma</p>
             </div>
           </div>
 
           <form onSubmit={handlePlatformLogin} className="space-y-4">
             <div>
-              <label className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <label className="mb-1.5 block font-mono text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Code d'accès atelier
               </label>
               <input
                 type="password"
-                className="w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-white uppercase outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-500/25"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-slate-900 uppercase outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20"
                 placeholder="••••••••••••"
                 value={loginCode}
                 onChange={(e) => setLoginCode(e.target.value)}
@@ -748,19 +748,19 @@ function App() {
               />
             </div>
             {loginError && (
-              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
                 {loginError}
               </div>
             )}
             <button
               type="submit"
-              className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-orange-500/25 transition hover:brightness-110 active:scale-[0.99]"
+              className="w-full rounded-xl bg-orange-600 py-3 text-sm font-bold text-white shadow-md shadow-orange-600/20 transition hover:bg-orange-500 active:scale-[0.99]"
             >
               Ouvrir le studio CNC
             </button>
           </form>
 
-          <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4 font-mono text-[11px] text-slate-500">
+          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 font-mono text-[11px] text-slate-400">
             <span>AHT DESIGN</span>
             <span>EXPORT DXF 1:1 · MM</span>
           </div>
@@ -770,62 +770,62 @@ function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 font-sans text-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-100 font-sans text-slate-900">
       {/* --- FENÊTRE MODALE DE CODE POUR TÉLÉCHARGEMENT --- */}
       {pendingExport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-orange-400">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-orange-600">
                 Validation Export {pendingExport.toUpperCase()}
               </span>
               <button
                 type="button"
                 onClick={() => setPendingExport(null)}
-                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/5 hover:text-white"
+                className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 ✕
               </button>
             </div>
 
-            <p className="mb-4 text-xs leading-relaxed text-slate-300">
-              Saisissez votre <strong className="text-white">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
+            <p className="mb-4 text-xs leading-relaxed text-slate-600">
+              Saisissez votre <strong className="text-slate-900">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
             </p>
 
             <form onSubmit={confirmProtectedExport} className="space-y-3.5">
               <input
                 type="password"
-                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-center font-mono text-base tracking-widest text-white uppercase outline-none focus:border-orange-500"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-center font-mono text-base tracking-widest text-slate-900 uppercase outline-none focus:border-orange-500 focus:bg-white"
                 placeholder="CODE EXPORT"
                 value={exportCodeInput}
                 onChange={(e) => setExportCodeInput(e.target.value)}
                 autoFocus
               />
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-400">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
                 <input
                   type="checkbox"
                   checked={rememberExportSession}
                   onChange={(e) => setRememberExportSession(e.target.checked)}
-                  className="accent-orange-500"
+                  className="accent-orange-600"
                 />
                 <span>Mémoriser le code pour cette session</span>
               </label>
               {exportCodeError && (
-                <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {exportCodeError}
                 </p>
               )}
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
-                  className="rounded-xl border border-white/10 bg-white/5 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+                  className="rounded-xl border border-slate-200 bg-slate-100 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
                   onClick={() => setPendingExport(null)}
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-orange-500 py-2 text-xs font-bold text-slate-950 hover:brightness-110"
+                  className="rounded-xl bg-orange-600 py-2 text-xs font-bold text-white hover:bg-orange-500"
                 >
                   Télécharger
                 </button>
@@ -835,19 +835,19 @@ function App() {
         </div>
       )}
 
-      {/* --- BARRE SUPÉRIEURE COMPACTE --- */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-900/95 px-4 backdrop-blur">
+      {/* --- BARRE SUPÉRIEURE CLAIRE & COMPACTE --- */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-orange-500/40 bg-orange-500/15">
-            <div className="h-3.5 w-3.5 rotate-45 bg-orange-500 shadow-[0_0_10px_#f97316]" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-orange-200 bg-orange-50">
+            <div className="h-3.5 w-3.5 rotate-45 bg-orange-600" />
           </div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-black tracking-tight text-white">LaserMetal <span className="text-orange-500">Pro</span></h1>
-            <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-400 sm:inline-block">
+            <h1 className="text-base font-black tracking-tight text-slate-900">LaserMetal <span className="text-orange-600">Pro</span></h1>
+            <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 sm:inline-block">
               CNC 1:1
             </span>
             {verifiedExportCode && (
-              <span className="hidden rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] text-orange-400 md:inline-block">
+              <span className="hidden rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-orange-700 md:inline-block">
                 EXPORT ACTIF
               </span>
             )}
@@ -855,39 +855,39 @@ function App() {
         </div>
 
         {/* Résumé rapide au centre */}
-        <div className="hidden items-center gap-4 rounded-full border border-white/10 bg-slate-950/80 px-4 py-1 font-mono text-xs text-slate-300 xl:flex">
-          <span>Ouvrage : <strong className="text-white">{w} × {h} mm</strong></span>
-          <span className="text-white/20">|</span>
-          <span>Épaisseur : <strong className="text-white">{thick} mm</strong></span>
-          <span className="text-white/20">|</span>
-          <span>Poids net : <strong className="text-orange-400">{stats.netWeight.toFixed(1)} kg</strong></span>
+        <div className="hidden items-center gap-4 rounded-full border border-slate-200 bg-slate-50 px-4 py-1 font-mono text-xs text-slate-600 xl:flex">
+          <span>Ouvrage : <strong className="text-slate-900">{w} × {h} mm</strong></span>
+          <span className="text-slate-300">|</span>
+          <span>Épaisseur : <strong className="text-slate-900">{thick} mm</strong></span>
+          <span className="text-slate-300">|</span>
+          <span>Poids net : <strong className="text-orange-600">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
 
         {/* Boutons d'exportation */}
         <div className="flex items-center gap-2">
           <button
-            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-40"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
             disabled={!trace}
             onClick={() => requestProtectedExport("pdf")}
           >
             Devis PDF
           </button>
           <button
-            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-40"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
             disabled={!trace}
             onClick={() => requestProtectedExport("svg")}
           >
             SVG
           </button>
           <button
-            className="rounded-lg bg-gradient-to-r from-orange-500 to-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-md shadow-orange-500/20 transition hover:brightness-110 disabled:opacity-40"
+            className="rounded-lg bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
             disabled={!trace}
             onClick={() => requestProtectedExport("dxf")}
           >
             Export DXF 1:1
           </button>
           <button
-            className="ml-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 transition hover:bg-red-500/10 hover:text-red-300"
+            className="ml-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
             onClick={handlePlatformLogout}
             title="Verrouiller la plateforme"
           >
@@ -896,44 +896,44 @@ function App() {
         </div>
       </header>
 
-      {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL ORGANISÉ + ZONE CAO --- */}
-      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[390px_1fr]"}`}>
+      {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL CLAIR + ZONE CAO --- */}
+      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[400px_1fr]"}`}>
         {/* PANNEAU GAUCHE AVEC ONGLETS D'ÉTAPES */}
         {!clientShowcaseMode && (
-          <aside className="flex min-h-0 flex-col border-r border-white/10 bg-slate-900/75">
+          <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
             {/* Navigation des 3 étapes */}
-            <div className="grid grid-cols-3 gap-1 border-b border-white/10 bg-slate-950/70 p-1.5">
+            <div className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-slate-100/80 p-1.5">
               <button
                 onClick={() => setStudioStep("motif")}
                 className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
                   studioStep === "motif"
-                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
-                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                    ? "bg-orange-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
                 }`}
               >
-                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "motif" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>1</span>
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "motif" ? "bg-white text-orange-600" : "bg-slate-200 text-slate-700"}`}>1</span>
                 Motif
               </button>
               <button
                 onClick={() => setStudioStep("sheet")}
                 className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
                   studioStep === "sheet"
-                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
-                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                    ? "bg-orange-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
                 }`}
               >
-                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "sheet" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>2</span>
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "sheet" ? "bg-white text-orange-600" : "bg-slate-200 text-slate-700"}`}>2</span>
                 Tôle & CNC
               </button>
               <button
                 onClick={() => setStudioStep("quote")}
                 className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
                   studioStep === "quote"
-                    ? "bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20"
-                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                    ? "bg-orange-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
                 }`}
               >
-                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "quote" ? "bg-slate-950 text-orange-400" : "bg-white/10 text-slate-300"}`}>3</span>
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${studioStep === "quote" ? "bg-white text-orange-600" : "bg-slate-200 text-slate-700"}`}>3</span>
                 Chiffrage
               </button>
             </div>
@@ -943,7 +943,7 @@ function App() {
               {/* ==================== ÉTAPE 1 : MOTIF ==================== */}
               {studioStep === "motif" && (
                 <>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 p-1.5">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
                     {[
                       { id: "custom", label: "Sur Mesure ★" },
                       { id: "library", label: "Catalogue (26)" },
@@ -953,10 +953,10 @@ function App() {
                       <button
                         key={tab.id}
                         onClick={() => setSourceTab(tab.id as typeof sourceTab)}
-                        className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                        className={`rounded-lg py-1.5 text-xs font-bold transition ${
                           sourceTab === tab.id
-                            ? "bg-white/15 text-white shadow-sm"
-                            : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
                         }`}
                       >
                         {tab.label}
@@ -966,8 +966,8 @@ function App() {
 
                   {sourceTab === "custom" && (
                     <div className="space-y-2.5">
-                      <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-[11px] leading-relaxed text-slate-200">
-                        14 modèles paramétriques recalculés sur <strong className="text-orange-400">{w} × {h} mm</strong> sans aucune déformation.
+                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
+                        14 modèles paramétriques recalculés sur <strong className="text-orange-700">{w} × {h} mm</strong> sans aucune déformation.
                       </div>
                       <div className="space-y-2">
                         {CUSTOM_AUTO_DESIGNS.map((item) => {
@@ -978,15 +978,15 @@ function App() {
                               onClick={() => applyCustomSizedMotif(item.id)}
                               className={`w-full rounded-xl border p-3 text-left transition ${
                                 active
-                                  ? "border-orange-500 bg-orange-500/15 shadow-md shadow-orange-500/10"
-                                  : "border-white/10 bg-slate-950/60 hover:border-white/25 hover:bg-slate-950"
+                                  ? "border-orange-500 bg-orange-50/80 shadow-xs"
+                                  : "border-slate-200 bg-white hover:border-orange-300 hover:bg-slate-50"
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-white">{item.label}</span>
-                                {active && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
+                                <span className="text-xs font-bold text-slate-900">{item.label}</span>
+                                {active && <span className="rounded-full bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">Actif</span>}
                               </div>
-                              <p className="mt-1 text-[11px] text-slate-400">{item.desc}</p>
+                              <p className="mt-1 text-[11px] text-slate-500">{item.desc}</p>
                             </button>
                           );
                         })}
@@ -998,7 +998,7 @@ function App() {
                     <div className="space-y-4">
                       {["Haute Complexité / Prestige", "Portes & Portails", "Médaillons & Rosaces", "Grilles & Garde-corps"].map((cat) => (
                         <div key={cat} className="space-y-1.5">
-                          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">{cat}</div>
+                          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">{cat}</div>
                           {LIBRARY_MOTIFS.filter((m) => m.category === cat).map((m) => {
                             const active = activeLibraryId === m.id;
                             return (
@@ -1007,15 +1007,15 @@ function App() {
                                 onClick={() => applyLibraryMotif(m.id)}
                                 className={`w-full rounded-xl border p-2.5 text-left transition ${
                                   active
-                                    ? "border-orange-500 bg-orange-500/15"
-                                    : "border-white/10 bg-slate-950/60 hover:border-white/25 hover:bg-slate-950"
+                                    ? "border-orange-500 bg-orange-50/80"
+                                    : "border-slate-200 bg-white hover:border-orange-300 hover:bg-slate-50"
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-semibold text-white">{m.label}</span>
-                                  {active && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">Actif</span>}
+                                  <span className="text-xs font-bold text-slate-900">{m.label}</span>
+                                  {active && <span className="rounded-full bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">Actif</span>}
                                 </div>
-                                <div className="mt-0.5 text-[11px] text-slate-400">{m.desc}</div>
+                                <div className="mt-0.5 text-[11px] text-slate-500">{m.desc}</div>
                               </button>
                             );
                           })}
@@ -1026,30 +1026,30 @@ function App() {
 
                   {sourceTab === "image" && (
                     <div className="space-y-3">
-                      <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/20 bg-slate-950/60 p-4 text-center transition hover:border-orange-500 hover:bg-slate-950">
-                        <span className="text-xs font-bold text-white">
+                      <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center transition hover:border-orange-500 hover:bg-orange-50/40">
+                        <span className="text-xs font-bold text-slate-900">
                           {source ? "Changer l'image importée" : "+ Importer une photo ou un croquis"}
                         </span>
-                        <span className="mt-1 text-[11px] text-slate-400">JPG, PNG, photo de portail ou dessin noir & blanc</span>
+                        <span className="mt-1 text-[11px] text-slate-500">JPG, PNG, photo de portail ou dessin noir & blanc</span>
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
                       </label>
 
                       {source && (
-                        <div className="space-y-2 rounded-xl border border-white/10 bg-slate-950/60 p-3">
-                          <p className="text-[11px] text-slate-300">1. Ajustez les 4 coins orange sur le motif :</p>
+                        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <p className="text-[11px] font-medium text-slate-700">1. Ajustez les 4 coins orange sur le motif :</p>
                           <div
                             ref={boxRef}
                             onPointerMove={(e) => updateCorner(e.clientX, e.clientY)}
                             onPointerUp={() => setDragIdx(null)}
                             onPointerLeave={() => setDragIdx(null)}
-                            className="relative select-none overflow-hidden rounded-lg border border-white/10 bg-black touch-none"
+                            className="relative select-none overflow-hidden rounded-lg border border-slate-300 bg-slate-900 touch-none"
                           >
                             <img src={source} alt="Original" className="block w-full pointer-events-none" />
                             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
                               <polygon
                                 points={corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-                                fill="rgba(249,115,22,0.14)"
-                                stroke="#f97316"
+                                fill="rgba(234,88,12,0.16)"
+                                stroke="#ea580c"
                                 strokeWidth="0.7"
                               />
                             </svg>
@@ -1059,7 +1059,7 @@ function App() {
                                 type="button"
                                 onPointerDown={(e) => { e.preventDefault(); setDragIdx(idx); }}
                                 style={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
-                                className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-orange-500 text-[10px] font-bold text-slate-950 shadow"
+                                className="absolute -translate-x-1/2 -translate-y-1/2 flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-orange-600 text-[10px] font-bold text-white shadow"
                               >
                                 {idx + 1}
                               </button>
@@ -1067,57 +1067,57 @@ function App() {
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
-                            <button className="rounded-lg bg-white/10 py-1.5 text-xs font-semibold text-white hover:bg-white/15" disabled={!!busy} onClick={applyRectify}>
+                            <button className="rounded-lg bg-slate-800 py-1.5 text-xs font-semibold text-white hover:bg-slate-700" disabled={!!busy} onClick={applyRectify}>
                               Redresser 4 coins
                             </button>
-                            <button className="rounded-lg border border-white/10 py-1.5 text-xs text-slate-400 hover:text-white" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>
+                            <button className="rounded-lg border border-slate-300 bg-white py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100" disabled={!rectified} onClick={() => { setRectified(null); setTrace(null); }}>
                               Réinitialiser
                             </button>
                           </div>
 
                           {bwPreview && (
                             <div className="pt-1">
-                              <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+                              <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
                                 <span>Aperçu découpe (sombre = ajour)</span>
-                                {rectified && <span className="text-emerald-400">Redressé ✓</span>}
+                                {rectified && <span className="font-semibold text-emerald-600">Redressé ✓</span>}
                               </div>
-                              <img src={bwPreview} alt="Aperçu N&B" className="max-h-32 w-full rounded-lg border border-white/10 bg-slate-900 object-contain" />
+                              <img src={bwPreview} alt="Aperçu N&B" className="max-h-32 w-full rounded-lg border border-slate-200 bg-white object-contain" />
                             </div>
                           )}
                         </div>
                       )}
 
-                      <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+                      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
                         <div>
                           <div className="mb-1 flex justify-between text-[11px]">
-                            <span className="text-slate-400">Seuil noir / blanc</span>
-                            <span className="font-mono text-white">{threshold}</span>
+                            <span className="font-medium text-slate-600">Seuil noir / blanc</span>
+                            <span className="font-mono font-bold text-slate-900">{threshold}</span>
                           </div>
-                          <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-orange-500" />
+                          <input type="range" min={20} max={235} value={threshold} onChange={(e) => setThreshold(+e.target.value)} className="w-full accent-orange-600" />
                         </div>
                         <div>
                           <div className="mb-1 flex justify-between text-[11px]">
-                            <span className="text-slate-400">Lissage des courbes</span>
-                            <span className="font-mono text-white">{smoothLevel} px</span>
+                            <span className="font-medium text-slate-600">Lissage des courbes</span>
+                            <span className="font-mono font-bold text-slate-900">{smoothLevel} px</span>
                           </div>
-                          <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-orange-500" />
+                          <input type="range" min={0} max={5} step={0.5} value={smoothLevel} onChange={(e) => setSmoothLevel(+e.target.value)} className="w-full accent-orange-600" />
                         </div>
-                        <div className="space-y-1.5 border-t border-white/10 pt-2">
-                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                            <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-orange-500" />
+                        <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                            <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} className="accent-orange-600" />
                             <span>Inverser noir / blanc (ajours)</span>
                           </label>
-                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                            <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-orange-500" />
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                            <input type="checkbox" checked={symH} onChange={(e) => setSymH(e.target.checked)} className="accent-orange-600" />
                             <span>Symétrie Gauche / Droite</span>
                           </label>
-                          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
-                            <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-orange-500" />
+                          <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                            <input type="checkbox" checked={symV} onChange={(e) => setSymV(e.target.checked)} className="accent-orange-600" />
                             <span>Symétrie Haut / Bas</span>
                           </label>
                         </div>
                         <button
-                          className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                          className="w-full rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
                           disabled={!source || !!busy}
                           onClick={vectorize}
                         >
@@ -1128,22 +1128,22 @@ function App() {
                   )}
 
                   {sourceTab === "text" && (
-                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5 text-xs">
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">Texte / Enseigne à découper</label>
+                        <label className="mb-1 block text-[11px] font-bold text-slate-600">Texte / Enseigne à découper</label>
                         <input
-                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 font-bold text-white outline-none focus:border-orange-500"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-bold text-slate-900 outline-none focus:border-orange-500"
                           value={stencilText}
                           onChange={(e) => setStencilText(e.target.value)}
                           placeholder="Ex: AHT DESIGN"
                         />
                       </div>
-                      <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/5 p-2.5 text-slate-300">
-                        <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-orange-500" />
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-slate-700">
+                        <input type="checkbox" checked={stencilBridge} onChange={(e) => setStencilBridge(e.target.checked)} className="accent-orange-600" />
                         <span>Ponts pochoir automatiques (retient l'intérieur des lettres O, A, D, B…)</span>
                       </label>
                       <button
-                        className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 hover:brightness-110"
+                        className="w-full rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
                         onClick={applyStencilText}
                       >
                         Générer le tracé texte
@@ -1156,12 +1156,12 @@ function App() {
               {/* ==================== ÉTAPE 2 : TÔLE & CNC ==================== */}
               {studioStep === "sheet" && (
                 <div className="space-y-4 text-xs">
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Dimensions de l'ouvrage</div>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Dimensions de l'ouvrage</div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Format standard</label>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Format standard</label>
                       <select
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-white outline-none focus:border-orange-500"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-medium text-slate-900 outline-none focus:border-orange-500"
                         value={preset}
                         onChange={(e) => pickPreset(e.target.value)}
                       >
@@ -1178,9 +1178,9 @@ function App() {
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Largeur (mm)</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Largeur (mm)</label>
                         <input
-                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900 outline-none focus:border-orange-500"
                           type="number"
                           min={50}
                           value={w}
@@ -1188,9 +1188,9 @@ function App() {
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Hauteur (mm)</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Hauteur (mm)</label>
                         <input
-                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900 outline-none focus:border-orange-500"
                           type="number"
                           min={50}
                           value={h}
@@ -1200,9 +1200,9 @@ function App() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Cadre plein / marge de soudure (mm)</label>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Cadre plein / marge de soudure (mm)</label>
                       <input
-                        className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900 outline-none focus:border-orange-500"
                         type="number"
                         min={0}
                         value={margin}
@@ -1212,11 +1212,11 @@ function App() {
 
                     {activeCustomId === "auto_soubassement_grille" && (
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-orange-400">
+                        <label className="mb-1 block text-[11px] font-bold text-orange-600">
                           Hauteur du soubassement plein (mm)
                         </label>
                         <input
-                          className="w-full rounded-lg border border-orange-500/40 bg-slate-900 px-3 py-1.5 font-mono text-white outline-none focus:border-orange-500"
+                          className="w-full rounded-lg border border-orange-300 bg-orange-50/50 px-3 py-1.5 font-mono font-bold text-slate-900 outline-none focus:border-orange-500"
                           type="number"
                           min={120}
                           max={Math.max(200, h - 200)}
@@ -1227,8 +1227,8 @@ function App() {
                     )}
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Bordure décorative périmétrique</label>
-                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Bordure décorative périmétrique</label>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
                         {[
                           { id: "none", label: "Aucune" },
                           { id: "slots", label: "Liseré simple" },
@@ -1238,8 +1238,8 @@ function App() {
                           <button
                             key={b.id}
                             onClick={() => setBorderStyle(b.id as typeof borderStyle)}
-                            className={`rounded-md py-1.5 text-[11px] font-semibold transition ${
-                              borderStyle === b.id ? "bg-orange-500 text-slate-950" : "text-slate-400 hover:text-white"
+                            className={`rounded-md py-1.5 text-[11px] font-bold transition ${
+                              borderStyle === b.id ? "bg-orange-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
                             }`}
                           >
                             {b.label}
@@ -1251,30 +1251,30 @@ function App() {
                     {isStair && (
                       <div>
                         <div className="mb-1 flex justify-between text-[11px]">
-                          <span className="text-slate-400">Inclinaison escalier</span>
-                          <span className="font-mono text-orange-400">{angle}°</span>
+                          <span className="font-medium text-slate-600">Inclinaison escalier</span>
+                          <span className="font-mono font-bold text-orange-600">{angle}°</span>
                         </div>
-                        <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-orange-500" />
+                        <input type="range" min={0} max={45} value={angle} onChange={(e) => setAngle(+e.target.value)} className="w-full accent-orange-600" />
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Placement & Découpe</div>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Placement & Découpe</div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Ajustement sur la tôle</label>
-                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
-                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "fit" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("fit")}>Proportionnel</button>
-                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "stretch" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("stretch")}>Remplir</button>
-                        <button className={`rounded-md py-1.5 text-[11px] font-semibold ${mode === "tile" ? "bg-white/15 text-white" : "text-slate-400"}`} onClick={() => setMode("tile")}>Mosaïque</button>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Ajustement sur la tôle</label>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "fit" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("fit")}>Proportionnel</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "stretch" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("stretch")}>Remplir</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "tile" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("tile")}>Mosaïque</button>
                       </div>
                     </div>
 
                     {mode === "tile" && (
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Largeur d'un carreau (mm)</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Largeur d'un carreau (mm)</label>
                         <input
-                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900"
                           type="number"
                           min={10}
                           value={tileW}
@@ -1285,16 +1285,16 @@ function App() {
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Procédé CNC</label>
-                        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
-                          <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "laser" ? "bg-orange-500 text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("laser")}>Laser</button>
-                          <button className={`rounded-md py-1.5 text-[11px] font-semibold ${machineType === "plasma" ? "bg-orange-500 text-slate-950" : "text-slate-400"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Procédé CNC</label>
+                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "laser" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("laser")}>Laser</button>
+                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "plasma" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
                         </div>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Épaisseur acier</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Épaisseur acier</label>
                         <select
-                          className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-bold text-slate-900"
                           value={thick}
                           onChange={(e) => setThick(+e.target.value)}
                         >
@@ -1304,20 +1304,20 @@ function App() {
                     </div>
 
                     {machineType === "plasma" && layout.cuts.length > 180 && (
-                      <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-300">
+                      <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
                         ⚡ Mode Plasma ({layout.cuts.length} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
                       </p>
                     )}
                   </div>
 
                   {trace && (
-                    <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"}`}>
+                    <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
                       {layout.floatingIndices.length > 0 ? (
                         <div className="space-y-1.5">
                           <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s)</div>
-                          <p className="text-[11px] opacity-90">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
-                          <label className="flex cursor-pointer items-center gap-2 pt-1">
-                            <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-500" />
+                          <p className="text-[11px]">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
+                          <label className="flex cursor-pointer items-center gap-2 pt-1 font-medium">
+                            <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-600" />
                             <span>Surligner en rouge sur le plan</span>
                           </label>
                         </div>
@@ -1339,44 +1339,44 @@ function App() {
                     <Stat k="Ajourage" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
                   </div>
 
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3.5">
-                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">Paramètres du devis (FCFA)</div>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Paramètres du devis (FCFA)</div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Nom de votre atelier</label>
-                      <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Nom de votre atelier</label>
+                      <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Client / Chantier (optionnel)</label>
-                      <input className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Client / Chantier (optionnel)</label>
+                      <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Acier (FCFA/kg)</label>
-                        <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Acier (FCFA/kg)</label>
+                        <input type="number" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Coupe (FCFA/m)</label>
-                        <input type="number" className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 font-mono text-white" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Coupe (FCFA/m)</label>
+                        <input type="number" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 p-3 font-mono">
-                      <div className="flex justify-between text-[11px] text-slate-300">
+                    <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 font-mono">
+                      <div className="flex justify-between text-[11px] text-slate-600">
                         <span>Matière ({stats.grossWeight.toFixed(1)} kg) :</span>
-                        <span>{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
+                        <span className="font-semibold text-slate-900">{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
                       </div>
-                      <div className="mt-1 flex justify-between text-[11px] text-slate-300">
+                      <div className="mt-1 flex justify-between text-[11px] text-slate-600">
                         <span>Découpe ({layout.cutLengthMeters.toFixed(2)} m) :</span>
-                        <span>{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
+                        <span className="font-semibold text-slate-900">{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
                       </div>
-                      <div className="mt-2 flex items-center justify-between border-t border-orange-500/25 pt-2 text-sm font-black text-orange-400">
+                      <div className="mt-2 flex items-center justify-between border-t border-orange-200 pt-2 text-sm font-black text-orange-600">
                         <span>TOTAL ESTIMÉ</span>
                         <span>{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
                       </div>
                     </div>
 
                     <button
-                      className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold text-slate-950 shadow transition hover:brightness-110 disabled:opacity-40"
+                      className="w-full rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
                       disabled={!trace}
                       onClick={() => requestProtectedExport("pdf")}
                     >
@@ -1386,18 +1386,18 @@ function App() {
                 </div>
               )}
 
-              {busy && <p className="animate-pulse font-mono text-xs text-orange-400">{busy}</p>}
-              {err && <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">{err}</p>}
+              {busy && <p className="animate-pulse font-mono text-xs font-semibold text-orange-600">{busy}</p>}
+              {err && <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs font-medium text-red-700">{err}</p>}
             </div>
           </aside>
         )}
 
         {/* ==================== ZONE CENTRALE CAO 1:1 ==================== */}
-        <main className="blueprint relative flex min-h-0 flex-col p-3 sm:p-4">
-          {/* Barre d'outils flottante du plan */}
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/90 px-3 py-2 font-mono text-xs text-slate-300 shadow-lg backdrop-blur">
+        <main className="relative flex min-h-0 flex-col bg-slate-100 p-3 sm:p-4">
+          {/* Barre d'outils flottante claire */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-600 shadow-xs">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-slate-400">Rendu métal :</span>
+              <span className="mr-1 text-[11px] font-semibold text-slate-500">Rendu métal :</span>
               {[
                 { id: "steel", label: "Acier", dot: "#64748b" },
                 { id: "black", label: "Noir RAL", dot: "#18181b" },
@@ -1410,11 +1410,11 @@ function App() {
                   onClick={() => setMetalFinish(m.id as typeof metalFinish)}
                   className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition ${
                     metalFinish === m.id
-                      ? "bg-orange-500 font-bold text-slate-950 shadow-sm"
-                      : "bg-white/5 text-slate-300 hover:bg-white/10"
+                      ? "bg-orange-600 font-bold text-white shadow-xs"
+                      : "bg-slate-100 font-medium text-slate-700 hover:bg-slate-200"
                   }`}
                 >
-                  <span className="h-2.5 w-2.5 rounded-full border border-white/40" style={{ backgroundColor: m.dot }} />
+                  <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: m.dot }} />
                   {m.label}
                 </button>
               ))}
@@ -1423,35 +1423,49 @@ function App() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setClientShowcaseMode((v) => !v)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                   clientShowcaseMode
-                    ? "border-orange-500 bg-orange-500 text-slate-950"
-                    : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+                    ? "border-orange-600 bg-orange-600 text-white"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                 }`}
               >
                 {clientShowcaseMode ? "Quitter Vue Client" : "Vue Client"}
               </button>
               <button
                 onClick={() => setLightBackdrop((v) => !v)}
-                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
               >
-                {lightBackdrop ? "Fond Nuit" : "Fond Jour"}
+                {lightBackdrop ? "Fond Sombre" : "Fond Clair"}
               </button>
-              <div className="flex items-center rounded-lg border border-white/10 bg-slate-950/80 px-1 py-0.5">
-                <button className="px-2 py-0.5 text-slate-300 hover:text-white" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
-                <span className="px-1.5 text-[11px] text-white">{Math.round(previewZoom * 100)}%</span>
-                <button className="px-2 py-0.5 text-slate-300 hover:text-white" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 px-1 py-0.5">
+                <button className="px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
+                <span className="px-1.5 text-[11px] font-bold text-slate-900">{Math.round(previewZoom * 100)}%</span>
+                <button className="px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
               </div>
               {(previewZoom !== 1 || panOffset[0] !== 0 || panOffset[1] !== 0) && (
-                <button className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-orange-400 hover:bg-white/10" onClick={resetView}>
+                <button className="rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100" onClick={resetView}>
                   Centrer
                 </button>
               )}
             </div>
           </div>
 
-          {/* Canvas SVG */}
-          <div className={`relative flex-1 overflow-hidden rounded-2xl border border-white/10 shadow-inner transition-colors ${lightBackdrop ? "bg-slate-100" : "bg-slate-950/60"}`}>
+          {/* Canvas SVG avec grille technique claire ou sombre */}
+          <div
+            style={
+              lightBackdrop
+                ? {
+                    backgroundColor: "#f8fafc",
+                    backgroundImage:
+                      "linear-gradient(to right, rgba(148,163,184,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.18) 1px, transparent 1px)",
+                    backgroundSize: "24px 24px",
+                  }
+                : undefined
+            }
+            className={`relative flex-1 overflow-hidden rounded-2xl border border-slate-200 shadow-inner transition-colors ${
+              lightBackdrop ? "" : "blueprint bg-slate-950"
+            }`}
+          >
             <Preview
               layout={layout}
               w={w}
@@ -1468,25 +1482,25 @@ function App() {
 
             {!trace && (
               <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 text-center">
-                <div className="mx-auto max-w-md rounded-2xl border border-white/10 bg-slate-900/90 p-5 shadow-2xl backdrop-blur">
-                  <p className="text-sm font-bold text-white">Prêt pour la découpe CNC</p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Sélectionnez un modèle dans l'onglet <strong className="text-orange-400">Sur Mesure ★</strong> ou <strong className="text-white">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
+                <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
+                  <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Sélectionnez un modèle dans l'onglet <strong className="text-orange-600">Sur Mesure ★</strong> ou <strong className="text-slate-900">Catalogue</strong> à gauche pour afficher le plan coté 1:1.
                   </p>
                 </div>
               </div>
             )}
 
             {/* Bandeau de télémétrie en bas du plan */}
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/90 px-3.5 py-2 font-mono text-[11px] text-slate-300 backdrop-blur">
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/95 px-3.5 py-2 font-mono text-[11px] text-slate-600 shadow-sm backdrop-blur">
               <div className="flex flex-wrap items-center gap-3">
-                <span>Échelle <strong className="text-white">1:1 (mm)</strong></span>
-                <span>•</span>
-                <span>Contours : <strong className="text-white">{layout.cuts.length}</strong></span>
-                <span>•</span>
-                <span>Coupe : <strong className="text-white">{layout.cutLengthMeters.toFixed(2)} m</strong></span>
-                <span>•</span>
-                <span>Devis : <strong className="text-orange-400">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
+                <span>Échelle <strong className="text-slate-900">1:1 (mm)</strong></span>
+                <span className="text-slate-300">•</span>
+                <span>Contours : <strong className="text-slate-900">{layout.cuts.length}</strong></span>
+                <span className="text-slate-300">•</span>
+                <span>Coupe : <strong className="text-slate-900">{layout.cutLengthMeters.toFixed(2)} m</strong></span>
+                <span className="text-slate-300">•</span>
+                <span>Devis : <strong className="text-orange-600">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
               </div>
               <span className="hidden text-slate-400 sm:inline">Molette : zoomer · Glisser : déplacer</span>
             </div>
@@ -1499,9 +1513,9 @@ function App() {
 
 function Stat({ k, v, hi }: { k: string; v: string; hi?: boolean }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-      <dt className="text-[10px] uppercase tracking-wider text-slate-400">{k}</dt>
-      <dd className={`mt-0.5 text-sm font-bold ${hi ? "text-orange-400" : "text-white"}`}>{v}</dd>
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{k}</dt>
+      <dd className={`mt-0.5 text-sm font-black ${hi ? "text-orange-600" : "text-slate-900"}`}>{v}</dd>
     </div>
   );
 }
@@ -1545,11 +1559,11 @@ function Preview({
   const fragileSet = new Set(layout.floatingIndices);
 
   const finishMap: Record<typeof metalFinish, { c1: string; c2: string; edge: string }> = {
-    steel: { c1: "#475569", c2: "#1e293b", edge: "#f97316" },
-    black: { c1: "#27272a", c2: "#09090b", edge: "#f97316" },
-    corten: { c1: "#9a3412", c2: "#431407", edge: "#fb923c" },
-    gold: { c1: "#ca8a04", c2: "#713f12", edge: "#fef08a" },
-    inox: { c1: "#cbd5e1", c2: "#64748b", edge: "#0284c7" },
+    steel: { c1: "#64748b", c2: "#334155", edge: "#ea580c" },
+    black: { c1: "#27272a", c2: "#09090b", edge: "#ea580c" },
+    corten: { c1: "#9a3412", c2: "#431407", edge: "#ea580c" },
+    gold: { c1: "#ca8a04", c2: "#854d0e", edge: "#b45309" },
+    inox: { c1: "#cbd5e1", c2: "#94a3b8", edge: "#0284c7" },
   };
   const pal = finishMap[metalFinish];
   const dimColor = lightBackdrop ? "#334155" : "#94a3b8";
@@ -1599,7 +1613,7 @@ function Preview({
           <stop offset="100%" stopColor={pal.c1} />
         </linearGradient>
         <filter id="plateShadow" x="-10%" y="-10%" width="125%" height="125%">
-          <feDropShadow dx={s * 0.008} dy={s * 0.012} stdDeviation={s * 0.01} floodColor="#000000" floodOpacity="0.45" />
+          <feDropShadow dx={s * 0.008} dy={s * 0.012} stdDeviation={s * 0.01} floodColor="#0f172a" floodOpacity={lightBackdrop ? "0.22" : "0.45"} />
         </filter>
         <marker id="ar" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M0 0L10 5L0 10z" fill={dimColor} />
@@ -1631,7 +1645,7 @@ function Preview({
           d={polyToPath(layout.inner)}
           fill="none"
           stroke={dimColor}
-          strokeOpacity="0.55"
+          strokeOpacity="0.65"
           strokeWidth={sw}
           strokeDasharray={`${s * 0.01} ${s * 0.006}`}
         />
