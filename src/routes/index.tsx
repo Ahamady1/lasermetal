@@ -258,7 +258,6 @@ function normalizeImportedPolys(rawPolys: Poly[]): { polys: Poly[]; w: number; h
     }
   }
 
-  // Filtrer le cadre extérieur s'il englobe tout le dessin (>98% de la boîte englobante)
   const totalW = Math.max(1, maxX - minX);
   const totalH = Math.max(1, maxY - minY);
   const boxArea = totalW * totalH;
@@ -300,7 +299,6 @@ function parseExternalDXF(dxfText: string): { polys: Poly[]; w: number; h: numbe
   const flushEntity = () => {
     if (entityType === "LWPOLYLINE" || entityType === "POLYLINE") {
       if (pts.length >= 3) {
-        // Inverser Y car l'axe Y AutoCAD pointe vers le haut
         polys.push(pts.map(([x, y]) => [x, -y] as Pt));
       }
     } else if (entityType === "CIRCLE" && radius > 0) {
@@ -377,7 +375,6 @@ function parseExternalSVG(svgText: string): { polys: Poly[]; w: number; h: numbe
       const len = geom.getTotalLength();
       if (!len || len < 1) return;
 
-      // Découper les sous-tracés d'un <path> contenant plusieurs M...Z
       if (el.tagName.toLowerCase() === "path") {
         const d = el.getAttribute("d") || "";
         const subPaths = d.split(/(?=[Mm])/).map((s) => s.trim()).filter(Boolean);
@@ -418,6 +415,10 @@ function parseExternalSVG(svgText: string): { polys: Poly[]; w: number; h: numbe
 }
 
 type DrawTool = "select" | "freehand" | "polygon" | "circle" | "rect" | "diamond" | "star";
+type TransformMode =
+  | { kind: "move"; lastPt: Pt }
+  | { kind: "rotate"; center: Pt; startAngle: number; initialPolys: Poly[] }
+  | { kind: "resize"; anchor: Pt; initialBounds: { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number }; initialPolys: Poly[] };
 
 function buildShapePoly(tool: DrawTool, p0: Pt, p1: Pt): Poly {
   const [x0, y0] = p0;
@@ -485,6 +486,27 @@ function polyBounds(poly: Poly) {
     if (y > maxY) maxY = y;
   }
   return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+function multiPolyBounds(polys: Poly[]) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polys) {
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+function rotatePoint(pt: Pt, center: Pt, rad: number): Pt {
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt[0] - center[0];
+  const dy = pt[1] - center[1];
+  return [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos];
 }
 
 function pointInPolyHit(pt: Pt, poly: Poly): boolean {
@@ -596,14 +618,25 @@ function App() {
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string | null>(null);
   const [hasHydratedSave, setHasHydratedSave] = useState(false);
 
-  // --- ÉTATS DESSIN DIRECT SUR LA TÔLE ---
+  // --- ÉTATS DESSIN, TRANSFORMATION & ARRAY (GRILLE / CERCLE) ---
   const [drawTool, setDrawTool] = useState<DrawTool>("circle");
   const [drawnBasePolys, setDrawnBasePolys] = useState<Poly[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
-  const [movingSelected, setMovingSelected] = useState(false);
-  const [moveLastPt, setMoveLastPt] = useState<Pt | null>(null);
+  const [transformMode, setTransformMode] = useState<TransformMode | null>(null);
+  const [activeAngleHud, setActiveAngleHud] = useState<number | null>(null);
   const [cursorMm, setCursorMm] = useState<Pt | null>(null);
   const [showDrawGuides, setShowDrawGuides] = useState(true);
+
+  // Paramètres Répétition (Array)
+  const [arrayType, setArrayType] = useState<"grid" | "circle">("grid");
+  const [arrayCols, setArrayCols] = useState(3);
+  const [arrayRows, setArrayRows] = useState(2);
+  const [arrayGapX, setArrayGapX] = useState(140);
+  const [arrayGapY, setArrayGapY] = useState(140);
+  const [arrayCircleCount, setArrayCircleCount] = useState(8);
+  const [arrayCircleRadius, setArrayCircleRadius] = useState(180);
+  const [arrayCircleCenterSheet, setArrayCircleCenterSheet] = useState(true);
+  const [arrayRotateItems, setArrayRotateItems] = useState(true);
 
   const [draftPoly, setDraftPoly] = useState<Poly>([]);
   const [dragStartPt, setDragStartPt] = useState<Pt | null>(null);
@@ -660,7 +693,6 @@ function App() {
   const [metalFinish, setMetalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox">("steel");
   const [lightBackdrop, setLightBackdrop] = useState(true);
 
-  // Largeur d'un vantail (si 2 battants : (largeur totale - jeu central) / 2)
   const leafW = isDoubleLeaf ? Math.max(250, Math.round((w - centerGapMm) / 2)) : w;
   const leafH = h;
   const innerDrawW = Math.max(200, leafW - 2 * margin);
@@ -782,7 +814,6 @@ function App() {
     setRectified(null);
   }
 
-  // Restauration initiale de la sauvegarde automatique & des projets enregistrés
   useEffect(() => {
     try {
       const rawList = localStorage.getItem(PROJECTS_LIST_KEY);
@@ -802,12 +833,11 @@ function App() {
         }
       }
     } catch {
-      // Ignore erreur de lecture stockage
+      // Ignore
     }
     setHasHydratedSave(true);
   }, []);
 
-  // Sauvegarde automatique continue (brouillon + mise à jour du projet ouvert si actif)
   useEffect(() => {
     if (!hasHydratedSave) return;
     const timer = setTimeout(() => {
@@ -1076,7 +1106,6 @@ function App() {
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
   const effAngle = isStair && !isDoubleLeaf ? angle : 0;
 
-  // Calcul du vantail gauche (ou vantail unique)
   const baseLayout = useMemo(
     () =>
       computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, {
@@ -1103,13 +1132,11 @@ function App() {
     };
   }, [baseLayout, borderPolys]);
 
-  // Vantail droit en symétrie miroir exacte (si mode Portail 2 Battants)
   const rightLeafCuts = useMemo(
     () => (isDoubleLeaf ? mirrorPolysHorizontal(leftLeafLayout.cuts, leafW) : []),
     [isDoubleLeaf, leftLeafLayout.cuts, leafW],
   );
 
-  // Statistiques globales (multipliées par 2 si Portail 2 Battants)
   const leafMultiplier = isDoubleLeaf ? 2 : 1;
   const singleStats = sheetStats(leafW, leafH, thick, leftLeafLayout.cutoutAreaM2);
   const stats = {
@@ -1150,7 +1177,7 @@ function App() {
     setBusy(null);
   }
 
-  // --- GESTIONNAIRES DE DESSIN SUR LE GRAND PLAN CENTRAL ---
+  // --- GESTIONNAIRES DE DESSIN, REDIMENSIONNEMENT & ROTATION DIRECTS ---
   function snapInnerPt(rawInner: Pt): Pt {
     let [x, y] = rawInner;
     if (drawSnapMm > 0) {
@@ -1178,6 +1205,41 @@ function App() {
     return -1;
   }
 
+  function startSelectionHandleTransform(handle: "nw" | "ne" | "se" | "sw" | "rotate", sheetPt: Pt) {
+    if (selectedIndices.length === 0) return;
+    const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
+    const selPolys = selectedIndices.map((idx) => drawnBasePolys[idx]).filter((p): p is Poly => !!p);
+    if (selPolys.length === 0) return;
+    const b = multiPolyBounds(selPolys);
+
+    if (handle === "rotate") {
+      const center: Pt = [b.cx, b.cy];
+      const startAngle = Math.atan2(rawInner[1] - center[1], rawInner[0] - center[0]);
+      setTransformMode({
+        kind: "rotate",
+        center,
+        startAngle,
+        initialPolys: drawnBasePolys.map((p) => p.map(([x, y]) => [x, y] as Pt)),
+      });
+      setActiveAngleHud(0);
+      return;
+    }
+
+    // Coin opposé fixe (anchor) pour le redimensionnement
+    const anchorMap: Record<"nw" | "ne" | "se" | "sw", Pt> = {
+      nw: [b.maxX, b.maxY],
+      ne: [b.minX, b.maxY],
+      se: [b.minX, b.minY],
+      sw: [b.maxX, b.minY],
+    };
+    setTransformMode({
+      kind: "resize",
+      anchor: anchorMap[handle],
+      initialBounds: b,
+      initialPolys: drawnBasePolys.map((p) => p.map(([x, y]) => [x, y] as Pt)),
+    });
+  }
+
   function onCanvasDrawDown(sheetPt: Pt, shiftKey: boolean) {
     const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
     const pt = snapInnerPt(rawInner);
@@ -1199,8 +1261,7 @@ function App() {
       } else if (!selectedIndices.includes(hitIdx)) {
         setSelectedIndices([hitIdx]);
       }
-      setMovingSelected(true);
-      setMoveLastPt(pt);
+      setTransformMode({ kind: "move", lastPt: pt });
       return;
     }
 
@@ -1227,29 +1288,81 @@ function App() {
     setDragCurrentPt(pt);
   }
 
-  function onCanvasDrawMove(sheetPt: Pt) {
+  function onCanvasDrawMove(sheetPt: Pt, shiftKey: boolean) {
     const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
     const pt = snapInnerPt(rawInner);
     setCursorMm([Math.round(pt[0]), Math.round(pt[1])]);
 
-    if (drawTool === "select") {
-      if (!movingSelected || !moveLastPt || selectedIndices.length === 0) return;
-      const dx = pt[0] - moveLastPt[0];
-      const dy = pt[1] - moveLastPt[1];
-      if (dx === 0 && dy === 0) return;
-      setMoveLastPt(pt);
-
+    if (drawTool === "select" && transformMode) {
       const selSet = new Set(selectedIndices);
-      setDrawnBasePolys((prev) =>
-        prev.map((poly, idx) => {
-          if (!selSet.has(idx)) return poly;
-          const b = polyBounds(poly);
-          const clampedDx = Math.max(-b.minX + 2, Math.min(innerDrawW - b.maxX - 2, dx));
-          const clampedDy = Math.max(-b.minY + 2, Math.min(innerDrawH - b.maxY - 2, dy));
-          return poly.map(([px, py]) => [px + clampedDx, py + clampedDy] as Pt);
-        }),
-      );
-      return;
+      if (selSet.size === 0) return;
+
+      if (transformMode.kind === "move") {
+        const dx = pt[0] - transformMode.lastPt[0];
+        const dy = pt[1] - transformMode.lastPt[1];
+        if (dx === 0 && dy === 0) return;
+        setTransformMode({ kind: "move", lastPt: pt });
+
+        setDrawnBasePolys((prev) =>
+          prev.map((poly, idx) => {
+            if (!selSet.has(idx)) return poly;
+            const b = polyBounds(poly);
+            const clampedDx = Math.max(-b.minX + 2, Math.min(innerDrawW - b.maxX - 2, dx));
+            const clampedDy = Math.max(-b.minY + 2, Math.min(innerDrawH - b.maxY - 2, dy));
+            return poly.map(([px, py]) => [px + clampedDx, py + clampedDy] as Pt);
+          }),
+        );
+        return;
+      }
+
+      if (transformMode.kind === "rotate") {
+        const curAngle = Math.atan2(rawInner[1] - transformMode.center[1], rawInner[0] - transformMode.center[0]);
+        let delta = curAngle - transformMode.startAngle;
+        // Aimantation tous les 15° si Shift maintenu
+        if (shiftKey) {
+          const stepRad = (15 * Math.PI) / 180;
+          delta = Math.round(delta / stepRad) * stepRad;
+        }
+        const deg = Math.round(((delta * 180) / Math.PI + 360) % 360);
+        setActiveAngleHud(deg);
+
+        setDrawnBasePolys(
+          transformMode.initialPolys.map((poly, idx) => {
+            if (!selSet.has(idx)) return poly;
+            return poly.map((p) => rotatePoint(p, transformMode.center, delta));
+          }),
+        );
+        return;
+      }
+
+      if (transformMode.kind === "resize") {
+        const [ax, ay] = transformMode.anchor;
+        const initW = Math.max(10, transformMode.initialBounds.w);
+        const initH = Math.max(10, transformMode.initialBounds.h);
+        const targetPt = drawSnapMm > 0 ? pt : rawInner;
+
+        let sx = (targetPt[0] - ax) / (ax === transformMode.initialBounds.minX ? initW : -initW);
+        let sy = (targetPt[1] - ay) / (ay === transformMode.initialBounds.minY ? initH : -initH);
+        sx = Math.max(0.1, Math.min(10, sx));
+        sy = Math.max(0.1, Math.min(10, sy));
+
+        if (shiftKey) {
+          const uni = Math.max(sx, sy);
+          sx = uni;
+          sy = uni;
+        }
+
+        setDrawnBasePolys(
+          transformMode.initialPolys.map((poly, idx) => {
+            if (!selSet.has(idx)) return poly;
+            return poly.map(([px, py]) => [
+              Math.max(4, Math.min(innerDrawW - 4, ax + (px - ax) * sx)),
+              Math.max(4, Math.min(innerDrawH - 4, ay + (py - ay) * sy)),
+            ] as Pt);
+          }),
+        );
+        return;
+      }
     }
 
     if (drawTool === "polygon") {
@@ -1276,8 +1389,8 @@ function App() {
 
   function onCanvasDrawUp() {
     if (drawTool === "select") {
-      setMovingSelected(false);
-      setMoveLastPt(null);
+      setTransformMode(null);
+      setActiveAngleHud(null);
       return;
     }
     if (drawTool === "polygon") return;
@@ -1351,6 +1464,90 @@ function App() {
       const start = prev.length;
       const next = [...prev, ...copies];
       setSelectedIndices(copies.map((_, i) => start + i));
+      return next;
+    });
+  }
+
+  // --- RÉPÉTITION EN GRILLE OU EN CERCLE (ARRAY) ---
+  function applyArrayDuplication() {
+    if (selectedIndices.length === 0) return;
+    const sourcePolys = selectedIndices
+      .map((idx) => drawnBasePolys[idx])
+      .filter((p): p is Poly => !!p);
+    if (sourcePolys.length === 0) return;
+
+    const generated: Poly[] = [];
+
+    if (arrayType === "grid") {
+      const cols = Math.max(1, Math.min(20, arrayCols));
+      const rows = Math.max(1, Math.min(30, arrayRows));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (r === 0 && c === 0) continue; // Conserver l'original en (0,0)
+          const dx = c * arrayGapX;
+          const dy = r * arrayGapY;
+          for (const poly of sourcePolys) {
+            const shifted = poly.map(([px, py]) => [px + dx, py + dy] as Pt);
+            const b = polyBounds(shifted);
+            if (b.minX >= 2 && b.maxX <= innerDrawW - 2 && b.minY >= 2 && b.maxY <= innerDrawH - 2) {
+              generated.push(shifted);
+            }
+          }
+        }
+      }
+    } else {
+      const count = Math.max(2, Math.min(36, arrayCircleCount));
+      const b = multiPolyBounds(sourcePolys);
+      const center: Pt = arrayCircleCenterSheet
+        ? [innerDrawW / 2, innerDrawH / 2]
+        : [b.cx, b.cy + arrayCircleRadius];
+
+      for (let i = 0; i < count; i++) {
+        const angleRad = (i / count) * Math.PI * 2;
+        if (arrayCircleCenterSheet) {
+          // Placer les copies sur le cercle de rayon R autour du centre de la tôle
+          const targetCx = center[0] + Math.cos(angleRad - Math.PI / 2) * arrayCircleRadius;
+          const targetCy = center[1] + Math.sin(angleRad - Math.PI / 2) * arrayCircleRadius;
+          const dx = targetCx - b.cx;
+          const dy = targetCy - b.cy;
+          for (const poly of sourcePolys) {
+            const moved = poly.map(([px, py]) => [px + dx, py + dy] as Pt);
+            const finalPoly = arrayRotateItems
+              ? moved.map((p) => rotatePoint(p, [targetCx, targetCy], angleRad))
+              : moved;
+            const fb = polyBounds(finalPoly);
+            if (fb.minX >= 2 && fb.maxX <= innerDrawW - 2 && fb.minY >= 2 && fb.maxY <= innerDrawH - 2) {
+              generated.push(finalPoly);
+            }
+          }
+        } else {
+          if (i === 0) continue;
+          for (const poly of sourcePolys) {
+            const rotated = poly.map((p) => rotatePoint(p, center, angleRad));
+            const fb = polyBounds(rotated);
+            if (fb.minX >= 2 && fb.maxX <= innerDrawW - 2 && fb.minY >= 2 && fb.maxY <= innerDrawH - 2) {
+              generated.push(rotated);
+            }
+          }
+        }
+      }
+    }
+
+    if (generated.length === 0) return;
+
+    setDrawnBasePolys((prev) => {
+      // Si couronne centrée sur la tôle, remplacer l'élément source excentré par la couronne complète
+      if (arrayType === "circle" && arrayCircleCenterSheet) {
+        const selSet = new Set(selectedIndices);
+        const remaining = prev.filter((_, idx) => !selSet.has(idx));
+        const start = remaining.length;
+        const next = [...remaining, ...generated];
+        setSelectedIndices(generated.map((_, i) => start + i));
+        return next;
+      }
+      const start = prev.length;
+      const next = [...prev, ...generated];
+      setSelectedIndices([...selectedIndices, ...generated.map((_, i) => start + i)]);
       return next;
     });
   }
@@ -2080,7 +2277,7 @@ function App() {
       </header>
 
       {/* --- ESPACE PRINCIPAL : PALETTE À GAUCHE + GRAND PLAN DE DESSIN & CAO À DROITE --- */}
-      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[360px_1fr]"}`}>
+      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[365px_1fr]"}`}>
         {/* PANNEAU GAUCHE */}
         {!clientShowcaseMode && (
           <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
@@ -2203,21 +2400,22 @@ function App() {
                     </div>
                   )}
 
-                  {/* --- PALETTE D'OUTILS POUR DESSINER DIRECTEMENT SUR LE GRAND PLAN --- */}
+                  {/* --- PALETTE D'OUTILS : DESSINER, REDIMENSIONNER, PIVOTER & ARRAY --- */}
                   {sourceTab === "draw" && (
                     <div className="space-y-3 text-xs">
-                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
-                        <strong className="text-orange-700">Dessin direct sur la tôle à droite →</strong><br />
-                        Zone utile {isDoubleLeaf ? "(vantail gauche, miroir auto à droite)" : ""} : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
+                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                        <strong className="text-orange-700">Dessin & Transformation sur la tôle →</strong><br />
+                        Zone utile : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
                       </div>
 
-                      <div className="space-y-1.5">
+                      {/* Outils */}
+                      <div className="space-y-1">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Outil actif
                         </span>
                         <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
                           {[
-                            { id: "select", label: "↖ Sélectionner / Déplacer" },
+                            { id: "select", label: "↖ Sélection / Taille / Rotation" },
                             { id: "circle", label: "◯ Cercle" },
                             { id: "rect", label: "▭ Rectangle" },
                             { id: "diamond", label: "◇ Losange" },
@@ -2254,12 +2452,13 @@ function App() {
                         </button>
                       )}
 
+                      {/* Actions sur sélection (poignées d'angle & rotation) */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                             Sélection ({selectedIndices.length})
                           </span>
-                          <span className="font-mono text-[10px] text-slate-400">Maj + clic = multi</span>
+                          <span className="font-mono text-[10px] text-slate-400">Angles = taille · Rond vert = pivoter</span>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
                           <button
@@ -2289,6 +2488,137 @@ function App() {
                         </div>
                       </div>
 
+                      {/* Répétition en Grille ou en Cercle (Array) */}
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                            Répétition (Array)
+                          </span>
+                          <div className="flex rounded-lg border border-indigo-200 bg-white p-0.5 text-[10px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setArrayType("grid")}
+                              className={`rounded-md px-2 py-0.5 ${arrayType === "grid" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
+                            >
+                              Grille
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setArrayType("circle")}
+                              className={`rounded-md px-2 py-0.5 ${arrayType === "circle" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
+                            >
+                              Cercle / Rosace
+                            </button>
+                          </div>
+                        </div>
+
+                        {arrayType === "grid" ? (
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div>
+                              <label className="block text-[10px] text-slate-600">Colonnes</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={20}
+                                value={arrayCols}
+                                onChange={(e) => setArrayCols(Math.max(1, +e.target.value))}
+                                className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-600">Lignes</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                value={arrayRows}
+                                onChange={(e) => setArrayRows(Math.max(1, +e.target.value))}
+                                className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-600">Pas X (mm)</label>
+                              <input
+                                type="number"
+                                step={10}
+                                value={arrayGapX}
+                                onChange={(e) => setArrayGapX(+e.target.value)}
+                                className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-600">Pas Y (mm)</label>
+                              <input
+                                type="number"
+                                step={10}
+                                value={arrayGapY}
+                                onChange={(e) => setArrayGapY(+e.target.value)}
+                                className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2 text-[11px]">
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] text-slate-600">Nombre d'éléments</label>
+                                <input
+                                  type="number"
+                                  min={2}
+                                  max={36}
+                                  value={arrayCircleCount}
+                                  onChange={(e) => setArrayCircleCount(Math.max(2, +e.target.value))}
+                                  className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-600">Rayon couronne (mm)</label>
+                                <input
+                                  type="number"
+                                  min={20}
+                                  step={10}
+                                  value={arrayCircleRadius}
+                                  onChange={(e) => setArrayCircleRadius(Math.max(20, +e.target.value))}
+                                  className="w-full rounded-lg border border-indigo-200 bg-white px-2 py-1 font-mono font-bold text-slate-900"
+                                />
+                              </div>
+                            </div>
+                            <label className="flex cursor-pointer items-center gap-1.5 text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={arrayCircleCenterSheet}
+                                onChange={(e) => setArrayCircleCenterSheet(e.target.checked)}
+                                className="accent-indigo-600"
+                              />
+                              <span>Centrer la couronne au milieu de la tôle</span>
+                            </label>
+                            <label className="flex cursor-pointer items-center gap-1.5 text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={arrayRotateItems}
+                                onChange={(e) => setArrayRotateItems(e.target.checked)}
+                                className="accent-indigo-600"
+                              />
+                              <span>Orienter chaque élément vers le centre</span>
+                            </label>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={selectedIndices.length === 0}
+                          onClick={applyArrayDuplication}
+                          className="w-full rounded-lg bg-indigo-600 py-2 text-[11px] font-bold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-40"
+                        >
+                          {selectedIndices.length === 0
+                            ? "Sélectionnez d'abord une forme"
+                            : arrayType === "grid"
+                              ? `Générer la grille (${arrayCols} × ${arrayRows})`
+                              : `Générer la rosace (${arrayCircleCount} éléments)`}
+                        </button>
+                      </div>
+
+                      {/* Symétrie et repères */}
                       <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Symétrie & Repères mm
@@ -2346,6 +2676,7 @@ function App() {
                         </div>
                       </div>
 
+                      {/* Liste des objets dessinés */}
                       {drawnBasePolys.length > 0 && (
                         <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -2577,7 +2908,6 @@ function App() {
               {/* ==================== ÉTAPE 2 : TÔLE, PORTAIL 2 BATTANTS & CNC ==================== */}
               {studioStep === "sheet" && (
                 <div className="space-y-4 text-xs">
-                  {/* Sélecteur 1 Vantail / Portail 2 Battants Symétriques */}
                   <div className="space-y-2.5 rounded-xl border border-orange-200 bg-orange-50/70 p-3.5">
                     <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-700">
                       Configuration des vantaux
@@ -2893,6 +3223,11 @@ function App() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              {isDirectDrawActive && activeAngleHud !== null && (
+                <span className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+                  Rotation : {activeAngleHud}°
+                </span>
+              )}
               {isDirectDrawActive && cursorMm && (
                 <span className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700">
                   X: {cursorMm[0]} mm · Y: {cursorMm[1]} mm
@@ -2927,7 +3262,7 @@ function App() {
             </div>
           </div>
 
-          {/* Canvas SVG principal (1 vantail ou 2 battants symétriques + dessin direct) */}
+          {/* Canvas SVG principal */}
           <div
             style={
               lightBackdrop
@@ -2971,7 +3306,8 @@ function App() {
                       mirrorX: drawMirrorX,
                       mirrorY: drawMirrorY,
                       showGuides: showDrawGuides,
-                      movingSelected,
+                      isTransforming: transformMode !== null,
+                      onStartHandleTransform: startSelectionHandleTransform,
                       onPointerDown: onCanvasDrawDown,
                       onPointerMove: onCanvasDrawMove,
                       onPointerUp: onCanvasDrawUp,
@@ -2994,7 +3330,7 @@ function App() {
             {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && (
               <div className="pointer-events-none absolute inset-x-4 top-6 text-center">
                 <span className="inline-block rounded-full border border-orange-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
-                  Tracez directement sur le vantail gauche (Clic droit ou molette pour naviguer)
+                  Tracez sur la tôle · En mode Sélection : poignées d'angle = taille · poignée verte = rotation
                 </span>
               </div>
             )}
@@ -3012,7 +3348,7 @@ function App() {
               </div>
               <span className="hidden text-slate-400 sm:inline">
                 {isDirectDrawActive
-                  ? "Clic gauche : tracer / sélectionner · Clic droit ou molette : déplacer & zoomer"
+                  ? "Clic gauche : tracer / redimensionner / pivoter · Clic droit ou molette : naviguer"
                   : "Molette : zoomer · Glisser : déplacer"}
               </span>
             </div>
@@ -3042,9 +3378,10 @@ type DirectDrawProps = {
   mirrorX: boolean;
   mirrorY: boolean;
   showGuides: boolean;
-  movingSelected: boolean;
+  isTransforming: boolean;
+  onStartHandleTransform: (handle: "nw" | "ne" | "se" | "sw" | "rotate", sheetPt: Pt) => void;
   onPointerDown: (sheetPt: Pt, shiftKey: boolean) => void;
-  onPointerMove: (sheetPt: Pt) => void;
+  onPointerMove: (sheetPt: Pt, shiftKey: boolean) => void;
   onPointerUp: () => void;
 };
 
@@ -3153,7 +3490,7 @@ function Preview({
     }
     if (directDraw) {
       const sheetPt = clientToSheetCoords(e.clientX, e.clientY);
-      if (sheetPt) directDraw.onPointerMove(sheetPt);
+      if (sheetPt) directDraw.onPointerMove(sheetPt, e.shiftKey);
     }
   }
 
@@ -3172,7 +3509,7 @@ function Preview({
     ? "cursor-grabbing"
     : directDraw
       ? directDraw.tool === "select"
-        ? directDraw.movingSelected
+        ? directDraw.isTransforming
           ? "cursor-grabbing"
           : "cursor-pointer"
         : "cursor-crosshair"
@@ -3182,6 +3519,18 @@ function Preview({
   for (let x = 100; x < innerW; x += 100) majorX.push(x);
   const majorY: number[] = [];
   for (let y = 100; y < innerH; y += 100) majorY.push(y);
+
+  // Boîte englobante globale de la sélection pour afficher les poignées de redimensionnement & rotation
+  const selectedGroupBounds = useMemo(() => {
+    if (!directDraw || directDraw.selectedIndices.length === 0) return null;
+    const selPolys = directDraw.selectedIndices
+      .map((idx) => directDraw.basePolys[idx])
+      .filter((p): p is Poly => !!p);
+    if (selPolys.length === 0) return null;
+    return multiPolyBounds(selPolys);
+  }, [directDraw]);
+
+  const handleR = Math.max(8, sw * 5.2) / zoom;
 
   return (
     <svg
@@ -3277,116 +3626,187 @@ function Preview({
         </g>
       )}
 
-      {/* --- CALQUE INTERACTIF DE DESSIN DIRECT SUR LE VANTAIL GAUCHE --- */}
+      {/* --- CALQUE INTERACTIF DE DESSIN, REDIMENSIONNEMENT & ROTATION --- */}
       {directDraw && (
-        <g transform={`translate(${margin}, ${margin})`} className="pointer-events-none">
-          {directDraw.showGuides && (
-            <g>
-              {majorX.map((gx) => (
-                <g key={`gx-${gx}`}>
-                  <line x1={gx} y1={0} x2={gx} y2={innerH} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
-                  <text x={gx + 3} y={fs * 0.85} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
-                    {gx}
-                  </text>
-                </g>
-              ))}
-              {majorY.map((gy) => (
-                <g key={`gy-${gy}`}>
-                  <line x1={0} y1={gy} x2={innerW} y2={gy} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
-                  <text x={4} y={gy - 3} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
-                    {gy}
-                  </text>
-                </g>
-              ))}
-              <line
-                x1={innerW / 2}
-                y1={0}
-                x2={innerW / 2}
-                y2={innerH}
-                stroke={directDraw.mirrorX ? "#f97316" : "#ffffff"}
-                strokeOpacity={directDraw.mirrorX ? 0.85 : 0.25}
-                strokeWidth={sw * 1.2}
-                strokeDasharray={`${s * 0.01} ${s * 0.006}`}
-              />
-              <line
-                x1={0}
-                y1={innerH / 2}
-                x2={innerW}
-                y2={innerH / 2}
-                stroke={directDraw.mirrorY ? "#f97316" : "#ffffff"}
-                strokeOpacity={directDraw.mirrorY ? 0.85 : 0.25}
-                strokeWidth={sw * 1.2}
-                strokeDasharray={`${s * 0.01} ${s * 0.006}`}
-              />
-            </g>
-          )}
-
-          {directDraw.basePolys.map((p, idx) => {
-            if (!directDraw.selectedIndices.includes(idx)) return null;
-            const b = polyBounds(p);
-            return (
-              <g key={`sel-${idx}`}>
-                <path d={polyToPath(p)} fill="rgba(59,130,246,0.22)" stroke="#3b82f6" strokeWidth={sw * 1.8} />
-                <rect
-                  x={b.minX - sw * 2}
-                  y={b.minY - sw * 2}
-                  width={b.w + sw * 4}
-                  height={b.h + sw * 4}
-                  fill="none"
-                  stroke="#60a5fa"
+        <g transform={`translate(${margin}, ${margin})`}>
+          <g className="pointer-events-none">
+            {directDraw.showGuides && (
+              <g>
+                {majorX.map((gx) => (
+                  <g key={`gx-${gx}`}>
+                    <line x1={gx} y1={0} x2={gx} y2={innerH} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
+                    <text x={gx + 3} y={fs * 0.85} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
+                      {gx}
+                    </text>
+                  </g>
+                ))}
+                {majorY.map((gy) => (
+                  <g key={`gy-${gy}`}>
+                    <line x1={0} y1={gy} x2={innerW} y2={gy} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
+                    <text x={4} y={gy - 3} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
+                      {gy}
+                    </text>
+                  </g>
+                ))}
+                <line
+                  x1={innerW / 2}
+                  y1={0}
+                  x2={innerW / 2}
+                  y2={innerH}
+                  stroke={directDraw.mirrorX ? "#f97316" : "#ffffff"}
+                  strokeOpacity={directDraw.mirrorX ? 0.85 : 0.25}
                   strokeWidth={sw * 1.2}
-                  strokeDasharray={`${s * 0.007} ${s * 0.004}`}
+                  strokeDasharray={`${s * 0.01} ${s * 0.006}`}
                 />
-                <text
-                  x={b.cx}
-                  y={b.minY - fs * 0.35}
-                  textAnchor="middle"
-                  fill="#93c5fd"
-                  fontWeight="bold"
-                  fontSize={fs * 0.72}
-                  fontFamily="monospace"
-                >
-                  {Math.round(b.w)} × {Math.round(b.h)} mm
-                </text>
+                <line
+                  x1={0}
+                  y1={innerH / 2}
+                  x2={innerW}
+                  y2={innerH / 2}
+                  stroke={directDraw.mirrorY ? "#f97316" : "#ffffff"}
+                  strokeOpacity={directDraw.mirrorY ? 0.85 : 0.25}
+                  strokeWidth={sw * 1.2}
+                  strokeDasharray={`${s * 0.01} ${s * 0.006}`}
+                />
               </g>
-            );
-          })}
+            )}
 
-          {directDraw.previewDragPoly && (
-            <path
-              d={polyToPath(directDraw.previewDragPoly)}
-              fill="rgba(249,115,22,0.25)"
-              stroke="#fb923c"
-              strokeWidth={sw * 1.6}
-              strokeDasharray={`${s * 0.008} ${s * 0.005}`}
-            />
-          )}
+            {/* Surlignage bleu des formes sélectionnées */}
+            {directDraw.basePolys.map((p, idx) => {
+              if (!directDraw.selectedIndices.includes(idx)) return null;
+              return (
+                <path
+                  key={`sel-${idx}`}
+                  d={polyToPath(p)}
+                  fill="rgba(59,130,246,0.22)"
+                  stroke="#3b82f6"
+                  strokeWidth={sw * 1.8}
+                />
+              );
+            })}
 
-          {directDraw.draftPoly.length > 0 && (
-            <>
-              <polyline
-                points={[
-                  ...directDraw.draftPoly,
-                  ...(directDraw.dragCurrentPt && directDraw.tool === "polygon" ? [directDraw.dragCurrentPt] : []),
-                ]
-                  .map(([x, y]) => `${x},${y}`)
-                  .join(" ")}
-                fill="none"
+            {/* Aperçu forme en cours de tracé */}
+            {directDraw.previewDragPoly && (
+              <path
+                d={polyToPath(directDraw.previewDragPoly)}
+                fill="rgba(249,115,22,0.25)"
                 stroke="#fb923c"
                 strokeWidth={sw * 1.6}
+                strokeDasharray={`${s * 0.008} ${s * 0.005}`}
               />
-              {directDraw.draftPoly.map(([px, py], idx) => (
-                <circle
-                  key={idx}
-                  cx={px}
-                  cy={py}
-                  r={sw * 3.5}
-                  fill={idx === 0 ? "#22c55e" : "#ffffff"}
-                  stroke="#0f172a"
-                  strokeWidth={sw}
+            )}
+
+            {/* Aperçu polygone ou main levée en cours */}
+            {directDraw.draftPoly.length > 0 && (
+              <>
+                <polyline
+                  points={[
+                    ...directDraw.draftPoly,
+                    ...(directDraw.dragCurrentPt && directDraw.tool === "polygon" ? [directDraw.dragCurrentPt] : []),
+                  ]
+                    .map(([x, y]) => `${x},${y}`)
+                    .join(" ")}
+                  fill="none"
+                  stroke="#fb923c"
+                  strokeWidth={sw * 1.6}
+                />
+                {directDraw.draftPoly.map(([px, py], idx) => (
+                  <circle
+                    key={idx}
+                    cx={px}
+                    cy={py}
+                    r={sw * 3.5}
+                    fill={idx === 0 ? "#22c55e" : "#ffffff"}
+                    stroke="#0f172a"
+                    strokeWidth={sw}
+                  />
+                ))}
+              </>
+            )}
+          </g>
+
+          {/* POIGNÉES INTERACTIVES DE REDIMENSIONNEMENT (4 ANGLES) & ROTATION (CERCLE VERT) */}
+          {directDraw.tool === "select" && selectedGroupBounds && (
+            <g>
+              {/* Cadre englobant pointillé */}
+              <rect
+                x={selectedGroupBounds.minX}
+                y={selectedGroupBounds.minY}
+                width={selectedGroupBounds.w}
+                height={selectedGroupBounds.h}
+                fill="none"
+                stroke="#3b82f6"
+                strokeWidth={sw * 1.3}
+                strokeDasharray={`${s * 0.007} ${s * 0.004}`}
+                className="pointer-events-none"
+              />
+              {/* Tige vers la poignée de rotation */}
+              <line
+                x1={selectedGroupBounds.cx}
+                y1={selectedGroupBounds.minY}
+                x2={selectedGroupBounds.cx}
+                y2={selectedGroupBounds.minY - handleR * 3.2}
+                stroke="#22c55e"
+                strokeWidth={sw * 1.3}
+                className="pointer-events-none"
+              />
+              {/* Dimensions en direct */}
+              <text
+                x={selectedGroupBounds.cx}
+                y={selectedGroupBounds.maxY + fs * 1.05}
+                textAnchor="middle"
+                fill="#93c5fd"
+                fontWeight="bold"
+                fontSize={fs * 0.72}
+                fontFamily="monospace"
+                className="pointer-events-none"
+              >
+                {Math.round(selectedGroupBounds.w)} × {Math.round(selectedGroupBounds.h)} mm
+              </text>
+
+              {/* Poignée de rotation (cercle vert en haut) */}
+              <circle
+                cx={selectedGroupBounds.cx}
+                cy={selectedGroupBounds.minY - handleR * 3.2}
+                r={handleR * 1.15}
+                fill="#22c55e"
+                stroke="#ffffff"
+                strokeWidth={sw * 1.2}
+                style={{ cursor: "grab" }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const sheetPt = clientToSheetCoords(e.clientX, e.clientY);
+                  if (sheetPt) directDraw.onStartHandleTransform("rotate", sheetPt);
+                }}
+              />
+
+              {/* 4 Poignées d'angle pour redimensionner */}
+              {(
+                [
+                  { id: "nw", x: selectedGroupBounds.minX, y: selectedGroupBounds.minY, cursor: "nwse-resize" },
+                  { id: "ne", x: selectedGroupBounds.maxX, y: selectedGroupBounds.minY, cursor: "nesw-resize" },
+                  { id: "se", x: selectedGroupBounds.maxX, y: selectedGroupBounds.maxY, cursor: "nwse-resize" },
+                  { id: "sw", x: selectedGroupBounds.minX, y: selectedGroupBounds.maxY, cursor: "nesw-resize" },
+                ] as const
+              ).map((corner) => (
+                <rect
+                  key={corner.id}
+                  x={corner.x - handleR}
+                  y={corner.y - handleR}
+                  width={handleR * 2}
+                  height={handleR * 2}
+                  fill="#ffffff"
+                  stroke="#2563eb"
+                  strokeWidth={sw * 1.4}
+                  style={{ cursor: corner.cursor }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const sheetPt = clientToSheetCoords(e.clientX, e.clientY);
+                    if (sheetPt) directDraw.onStartHandleTransform(corner.id, sheetPt);
+                  }}
                 />
               ))}
-            </>
+            </g>
           )}
         </g>
       )}
