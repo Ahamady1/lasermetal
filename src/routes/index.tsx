@@ -363,7 +363,7 @@ function App() {
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
   const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
 
-  // --- ÉTATS DESSIN PERSONNALISÉ (CANVAS VECTORIEL + SÉLECTION) ---
+  // --- ÉTATS DESSIN DIRECT SUR LA TÔLE ---
   const [drawTool, setDrawTool] = useState<DrawTool>("circle");
   const [drawnBasePolys, setDrawnBasePolys] = useState<Poly[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
@@ -375,10 +375,9 @@ function App() {
   const [draftPoly, setDraftPoly] = useState<Poly>([]);
   const [dragStartPt, setDragStartPt] = useState<Pt | null>(null);
   const [dragCurrentPt, setDragCurrentPt] = useState<Pt | null>(null);
-  const [drawMirrorX, setDrawMirrorX] = useState(false);
+  const [drawMirrorX, setDrawMirrorX] = useState(true);
   const [drawMirrorY, setDrawMirrorY] = useState(false);
   const [drawSnapMm, setDrawSnapMm] = useState<number>(10);
-  const drawSvgRef = useRef<SVGSVGElement | null>(null);
 
   // --- ÉTATS IMAGE / VECTORISATION ---
   const [source, setSource] = useState<string | null>(null);
@@ -537,17 +536,9 @@ function App() {
   const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
 
-  // --- FONCTIONS DESSIN & SÉLECTION INTERACTIVE ---
-  function toRawDrawCoords(e: React.PointerEvent<SVGSVGElement>): Pt | null {
-    if (!drawSvgRef.current) return null;
-    const rect = drawSvgRef.current.getBoundingClientRect();
-    const x = Math.max(0, Math.min(innerDrawW, ((e.clientX - rect.left) / Math.max(1, rect.width)) * innerDrawW));
-    const y = Math.max(0, Math.min(innerDrawH, ((e.clientY - rect.top) / Math.max(1, rect.height)) * innerDrawH));
-    return [x, y];
-  }
-
-  function snapDrawPt(raw: Pt): Pt {
-    let [x, y] = raw;
+  // --- GESTIONNAIRES DE DESSIN SUR LE GRAND PLAN CENTRAL ---
+  function snapInnerPt(rawInner: Pt): Pt {
+    let [x, y] = rawInner;
     if (drawSnapMm > 0) {
       x = Math.round(x / drawSnapMm) * drawSnapMm;
       y = Math.round(y / drawSnapMm) * drawSnapMm;
@@ -555,17 +546,17 @@ function App() {
     return [Math.max(4, Math.min(innerDrawW - 4, x)), Math.max(4, Math.min(innerDrawH - 4, y))];
   }
 
-  function findHitShapeIndex(rawPt: Pt): number {
+  function findHitShapeIndex(rawInnerPt: Pt): number {
     for (let i = drawnBasePolys.length - 1; i >= 0; i--) {
       const poly = drawnBasePolys[i]!;
-      if (pointInPolyHit(rawPt, poly)) return i;
+      if (pointInPolyHit(rawInnerPt, poly)) return i;
       const b = polyBounds(poly);
       const padHit = Math.max(14, innerDrawW * 0.02);
       if (
-        rawPt[0] >= b.minX - padHit &&
-        rawPt[0] <= b.maxX + padHit &&
-        rawPt[1] >= b.minY - padHit &&
-        rawPt[1] <= b.maxY + padHit
+        rawInnerPt[0] >= b.minX - padHit &&
+        rawInnerPt[0] <= b.maxX + padHit &&
+        rawInnerPt[1] >= b.minY - padHit &&
+        rawInnerPt[1] <= b.maxY + padHit
       ) {
         return i;
       }
@@ -573,30 +564,26 @@ function App() {
     return -1;
   }
 
-  function handleDrawPointerDown(e: React.PointerEvent<SVGSVGElement>) {
-    const raw = toRawDrawCoords(e);
-    if (!raw) return;
-    const pt = snapDrawPt(raw);
+  function onCanvasDrawDown(sheetPt: Pt, shiftKey: boolean) {
+    const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
+    const pt = snapInnerPt(rawInner);
     setActiveCustomId(null);
     setActiveLibraryId(null);
     setMode("fit");
 
-    // Mode Sélection / Déplacement
     if (drawTool === "select") {
-      const hitIdx = findHitShapeIndex(raw);
+      const hitIdx = findHitShapeIndex(rawInner);
       if (hitIdx === -1) {
-        if (!e.shiftKey) setSelectedIndices([]);
+        if (!shiftKey) setSelectedIndices([]);
         return;
       }
-
-      if (e.shiftKey) {
+      if (shiftKey) {
         setSelectedIndices((prev) =>
           prev.includes(hitIdx) ? prev.filter((id) => id !== hitIdx) : [...prev, hitIdx],
         );
       } else if (!selectedIndices.includes(hitIdx)) {
         setSelectedIndices([hitIdx]);
       }
-
       setMovingSelected(true);
       setMoveLastPt(pt);
       return;
@@ -625,10 +612,9 @@ function App() {
     setDragCurrentPt(pt);
   }
 
-  function handleDrawPointerMove(e: React.PointerEvent<SVGSVGElement>) {
-    const raw = toRawDrawCoords(e);
-    if (!raw) return;
-    const pt = snapDrawPt(raw);
+  function onCanvasDrawMove(sheetPt: Pt) {
+    const rawInner: Pt = [sheetPt[0] - margin, sheetPt[1] - margin];
+    const pt = snapInnerPt(rawInner);
     setCursorMm([Math.round(pt[0]), Math.round(pt[1])]);
 
     if (drawTool === "select") {
@@ -673,13 +659,12 @@ function App() {
     }
   }
 
-  function handleDrawPointerUp() {
+  function onCanvasDrawUp() {
     if (drawTool === "select") {
       setMovingSelected(false);
       setMoveLastPt(null);
       return;
     }
-
     if (drawTool === "polygon") return;
 
     if (drawTool === "freehand") {
@@ -739,6 +724,20 @@ function App() {
         return poly.map(([px, py]) => [px + shiftX, py] as Pt);
       }),
     );
+  }
+
+  function duplicateSelectedShapes() {
+    if (selectedIndices.length === 0) return;
+    const copies = selectedIndices
+      .map((idx) => drawnBasePolys[idx])
+      .filter((p): p is Poly => !!p)
+      .map((p) => p.map(([px, py]) => [Math.min(innerDrawW - 4, px + 30), Math.min(innerDrawH - 4, py + 30)] as Pt));
+    setDrawnBasePolys((prev) => {
+      const start = prev.length;
+      const next = [...prev, ...copies];
+      setSelectedIndices(copies.map((_, i) => start + i));
+      return next;
+    });
   }
 
   function undoLastDrawnShape() {
@@ -1070,39 +1069,12 @@ function App() {
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
-  const previewDrawnPolys = useMemo(
-    () => mirrorPolys(drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY),
-    [drawnBasePolys, innerDrawW, innerDrawH, drawMirrorX, drawMirrorY],
-  );
-
   const previewDragPoly = useMemo(() => {
     if (!dragStartPt || !dragCurrentPt || drawTool === "polygon" || drawTool === "freehand" || drawTool === "select") return null;
     return buildShapePoly(drawTool, dragStartPt, dragCurrentPt);
   }, [drawTool, dragStartPt, dragCurrentPt]);
 
-  const majorTicksX = useMemo(() => {
-    const arr: number[] = [];
-    for (let x = 100; x < innerDrawW; x += 100) arr.push(x);
-    return arr;
-  }, [innerDrawW]);
-
-  const majorTicksY = useMemo(() => {
-    const arr: number[] = [];
-    for (let y = 100; y < innerDrawH; y += 100) arr.push(y);
-    return arr;
-  }, [innerDrawH]);
-
-  const minorTicksX = useMemo(() => {
-    const arr: number[] = [];
-    for (let x = 50; x < innerDrawW; x += 50) if (x % 100 !== 0) arr.push(x);
-    return arr;
-  }, [innerDrawW]);
-
-  const minorTicksY = useMemo(() => {
-    const arr: number[] = [];
-    for (let y = 50; y < innerDrawH; y += 50) if (y % 100 !== 0) arr.push(y);
-    return arr;
-  }, [innerDrawH]);
+  const isDirectDrawActive = studioStep === "motif" && sourceTab === "draw" && !clientShowcaseMode;
 
   // --- ÉCRAN DE CONNEXION CLAIR & PROFESSIONNEL ---
   if (!isUnlocked) {
@@ -1288,9 +1260,9 @@ function App() {
         </div>
       </header>
 
-      {/* --- ESPACE PRINCIPAL : PANNEAU LATÉRAL CLAIR + ZONE CAO --- */}
-      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[415px_1fr]"}`}>
-        {/* PANNEAU GAUCHE AVEC ONGLETS D'ÉTAPES */}
+      {/* --- ESPACE PRINCIPAL : PALETTE À GAUCHE + GRAND PLAN DE DESSIN & CAO À DROITE --- */}
+      <div className={`grid min-h-0 flex-1 ${clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[360px_1fr]"}`}>
+        {/* PANNEAU GAUCHE */}
         {!clientShowcaseMode && (
           <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
             {/* Navigation des 3 étapes */}
@@ -1357,276 +1329,112 @@ function App() {
                     ))}
                   </div>
 
-                  {/* --- SOUS-ONGLET : DESSINER & ÉDITER UN MODÈLE PERSONNALISÉ --- */}
+                  {/* --- PALETTE D'OUTILS POUR DESSINER DIRECTEMENT SUR LE GRAND PLAN --- */}
                   {sourceTab === "draw" && (
                     <div className="space-y-3 text-xs">
-                      <div className="flex items-center justify-between rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] text-slate-700">
-                        <span>Zone utile : <strong className="text-orange-700">{innerDrawW} × {innerDrawH} mm</strong></span>
-                        <span className="font-mono text-[10px] text-slate-600">
-                          {cursorMm ? `X:${cursorMm[0]} Y:${cursorMm[1]}mm` : "Repères 100mm"}
+                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
+                        <strong className="text-orange-700">Dessin direct sur la tôle à droite →</strong><br />
+                        Zone utile : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
+                      </div>
+
+                      {/* Outils */}
+                      <div className="space-y-1.5">
+                        <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Outil actif
                         </span>
-                      </div>
-
-                      {/* Outils de sélection et de dessin */}
-                      <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
-                        {[
-                          { id: "select", label: "↖ Sélect." },
-                          { id: "circle", label: "◯ Cercle" },
-                          { id: "rect", label: "▭ Rect." },
-                          { id: "diamond", label: "◇ Losange" },
-                          { id: "star", label: "✦ Étoile 8" },
-                          { id: "polygon", label: "⬠ Polygone" },
-                          { id: "freehand", label: "✎ Libre" },
-                        ].map((t) => (
-                          <button
-                            key={t.id}
-                            onClick={() => { setDrawTool(t.id as DrawTool); setDraftPoly([]); setDragStartPt(null); }}
-                            className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
-                              drawTool === t.id
-                                ? t.id === "select"
-                                  ? "bg-blue-600 text-white shadow-xs"
-                                  : "bg-orange-600 text-white shadow-xs"
-                                : "text-slate-700 hover:bg-white"
-                            }`}
-                          >
-                            {t.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Barre d'action sur sélection active */}
-                      {selectedIndices.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-2 text-[11px]">
-                          <span className="font-bold text-blue-800">
-                            {selectedIndices.length} objet(s) sélectionné(s)
-                          </span>
-                          <div className="flex items-center gap-1">
+                        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
+                          {[
+                            { id: "select", label: "↖ Sélectionner / Déplacer" },
+                            { id: "circle", label: "◯ Cercle" },
+                            { id: "rect", label: "▭ Rectangle" },
+                            { id: "diamond", label: "◇ Losange" },
+                            { id: "star", label: "✦ Étoile 8 branches" },
+                            { id: "polygon", label: "⬠ Polygone libre" },
+                            { id: "freehand", label: "✎ Tracé main levée" },
+                          ].map((t) => (
                             <button
-                              type="button"
-                              onClick={centerSelectedShapesX}
-                              className="rounded-lg border border-blue-300 bg-white px-2 py-1 font-semibold text-blue-700 hover:bg-blue-100"
-                              title="Centrer horizontalement sur la tôle"
+                              key={t.id}
+                              onClick={() => { setDrawTool(t.id as DrawTool); setDraftPoly([]); setDragStartPt(null); }}
+                              className={`rounded-lg px-2.5 py-2 text-left text-[11px] font-bold transition ${
+                                t.id === "select" ? "col-span-2" : ""
+                              } ${
+                                drawTool === t.id
+                                  ? t.id === "select"
+                                    ? "bg-blue-600 text-white shadow-xs"
+                                    : "bg-orange-600 text-white shadow-xs"
+                                  : "bg-white text-slate-700 hover:bg-slate-50"
+                              }`}
                             >
-                              Centrer X
+                              {t.label}
                             </button>
-                            <button
-                              type="button"
-                              onClick={deleteSelectedShapes}
-                              className="rounded-lg bg-red-600 px-2.5 py-1 font-bold text-white hover:bg-red-500"
-                            >
-                              Supprimer
-                            </button>
-                          </div>
+                          ))}
                         </div>
+                      </div>
+
+                      {/* Bouton fermer polygone si en cours */}
+                      {drawTool === "polygon" && draftPoly.length >= 3 && (
+                        <button
+                          type="button"
+                          onClick={closeDraftPolygon}
+                          className="w-full rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-500"
+                        >
+                          ✓ Fermer le polygone ({draftPoly.length} sommets)
+                        </button>
                       )}
 
-                      {/* Planche à dessin vectorielle avec repères gradués */}
-                      <div className="rounded-xl border border-slate-300 bg-slate-50 p-2">
-                        <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
-                          <span>
-                            {drawTool === "select"
-                              ? "Cliquez pour sélectionner (Maj+clic = multi), glissez pour déplacer"
-                              : drawTool === "polygon"
-                                ? "Cliquez les sommets puis Fermer"
-                                : "Glissez sur la zone pour tracer"}
+                      {/* Actions sur sélection */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Sélection ({selectedIndices.length})
                           </span>
-                          <span className="font-bold text-slate-700">{drawnBasePolys.length} forme(s)</span>
+                          <span className="font-mono text-[10px] text-slate-400">Maj + clic = multi</span>
                         </div>
-                        <div className="flex justify-center overflow-hidden rounded-lg border border-slate-300 bg-white">
-                          <svg
-                            ref={drawSvgRef}
-                            viewBox={`0 0 ${innerDrawW} ${innerDrawH}`}
-                            onPointerDown={handleDrawPointerDown}
-                            onPointerMove={handleDrawPointerMove}
-                            onPointerUp={handleDrawPointerUp}
-                            style={{
-                              aspectRatio: `${innerDrawW} / ${innerDrawH}`,
-                              maxHeight: "320px",
-                              width: "100%",
-                            }}
-                            className={`select-none touch-none bg-white ${
-                              drawTool === "select"
-                                ? movingSelected
-                                  ? "cursor-grabbing"
-                                  : "cursor-pointer"
-                                : "cursor-crosshair"
-                            }`}
-                          >
-                            {/* Repères millimétrés (grille 50 mm et 100 mm + graduations) */}
-                            {showDrawGuides && (
-                              <g className="pointer-events-none">
-                                {minorTicksX.map((gx) => (
-                                  <line key={`mx-${gx}`} x1={gx} y1={0} x2={gx} y2={innerDrawH} stroke="#f1f5f9" strokeWidth={1.5} />
-                                ))}
-                                {minorTicksY.map((gy) => (
-                                  <line key={`my-${gy}`} x1={0} y1={gy} x2={innerDrawW} y2={gy} stroke="#f1f5f9" strokeWidth={1.5} />
-                                ))}
-                                {majorTicksX.map((gx) => (
-                                  <g key={`gx-${gx}`}>
-                                    <line x1={gx} y1={0} x2={gx} y2={innerDrawH} stroke="#e2e8f0" strokeWidth={2} />
-                                    <text
-                                      x={gx + 4}
-                                      y={Math.max(18, innerDrawH * 0.016)}
-                                      fill="#94a3b8"
-                                      fontSize={Math.max(14, innerDrawW * 0.022)}
-                                      fontFamily="monospace"
-                                    >
-                                      {gx}
-                                    </text>
-                                  </g>
-                                ))}
-                                {majorTicksY.map((gy) => (
-                                  <g key={`gy-${gy}`}>
-                                    <line x1={0} y1={gy} x2={innerDrawW} y2={gy} stroke="#e2e8f0" strokeWidth={2} />
-                                    <text
-                                      x={6}
-                                      y={gy - 4}
-                                      fill="#94a3b8"
-                                      fontSize={Math.max(14, innerDrawW * 0.022)}
-                                      fontFamily="monospace"
-                                    >
-                                      {gy}
-                                    </text>
-                                  </g>
-                                ))}
-                                {/* Axes centraux X et Y */}
-                                <line
-                                  x1={innerDrawW / 2}
-                                  y1={0}
-                                  x2={innerDrawW / 2}
-                                  y2={innerDrawH}
-                                  stroke={drawMirrorX ? "#ea580c" : "#cbd5e1"}
-                                  strokeWidth={Math.max(2, innerDrawW * 0.003)}
-                                  strokeDasharray="10 6"
-                                  opacity={0.75}
-                                />
-                                <line
-                                  x1={0}
-                                  y1={innerDrawH / 2}
-                                  x2={innerDrawW}
-                                  y2={innerDrawH / 2}
-                                  stroke={drawMirrorY ? "#ea580c" : "#cbd5e1"}
-                                  strokeWidth={Math.max(2, innerDrawW * 0.003)}
-                                  strokeDasharray="10 6"
-                                  opacity={0.75}
-                                />
-                              </g>
-                            )}
-
-                            {/* Copies miroir en arrière-plan */}
-                            {previewDrawnPolys.slice(drawnBasePolys.length).map((p, i) => (
-                              <path
-                                key={`m-${i}`}
-                                d={polyToPath(p)}
-                                fill="rgba(234,88,12,0.14)"
-                                stroke="#fb923c"
-                                strokeWidth={Math.max(2, innerDrawW * 0.004)}
-                                strokeDasharray="6 4"
-                              />
-                            ))}
-
-                            {/* Formes principales dessinées (cliquables et déplaçables) */}
-                            {drawnBasePolys.map((p, idx) => {
-                              const isSel = selectedIndices.includes(idx);
-                              const b = isSel ? polyBounds(p) : null;
-                              return (
-                                <g key={`base-${idx}`}>
-                                  <path
-                                    d={polyToPath(p)}
-                                    fill={isSel ? "rgba(37,99,235,0.22)" : "rgba(234,88,12,0.24)"}
-                                    stroke={isSel ? "#2563eb" : "#ea580c"}
-                                    strokeWidth={Math.max(2.5, innerDrawW * 0.005)}
-                                  />
-                                  {isSel && b && (
-                                    <g className="pointer-events-none">
-                                      <rect
-                                        x={b.minX - 4}
-                                        y={b.minY - 4}
-                                        width={b.w + 8}
-                                        height={b.h + 8}
-                                        fill="none"
-                                        stroke="#2563eb"
-                                        strokeWidth={Math.max(2, innerDrawW * 0.0035)}
-                                        strokeDasharray="8 4"
-                                      />
-                                      <text
-                                        x={b.cx}
-                                        y={Math.max(20, b.minY - 10)}
-                                        textAnchor="middle"
-                                        fill="#1d4ed8"
-                                        fontWeight="bold"
-                                        fontSize={Math.max(15, innerDrawW * 0.024)}
-                                        fontFamily="monospace"
-                                      >
-                                        {Math.round(b.w)}×{Math.round(b.h)}mm
-                                      </text>
-                                    </g>
-                                  )}
-                                </g>
-                              );
-                            })}
-
-                            {/* Aperçu forme en cours de glissement */}
-                            {previewDragPoly && (
-                              <path
-                                d={polyToPath(previewDragPoly)}
-                                fill="rgba(15,23,42,0.12)"
-                                stroke="#0f172a"
-                                strokeWidth={Math.max(2, innerDrawW * 0.005)}
-                                strokeDasharray="10 6"
-                              />
-                            )}
-
-                            {/* Aperçu polygone ou main levée en cours */}
-                            {draftPoly.length > 0 && (
-                              <>
-                                <polyline
-                                  points={[...draftPoly, ...(dragCurrentPt && drawTool === "polygon" ? [dragCurrentPt] : [])]
-                                    .map(([x, y]) => `${x},${y}`)
-                                    .join(" ")}
-                                  fill="none"
-                                  stroke="#0f172a"
-                                  strokeWidth={Math.max(2, innerDrawW * 0.005)}
-                                />
-                                {draftPoly.map(([px, py], idx) => (
-                                  <circle
-                                    key={idx}
-                                    cx={px}
-                                    cy={py}
-                                    r={Math.max(5, innerDrawW * 0.012)}
-                                    fill={idx === 0 ? "#ea580c" : "#0f172a"}
-                                  />
-                                ))}
-                              </>
-                            )}
-                          </svg>
-                        </div>
-
-                        {drawTool === "polygon" && draftPoly.length >= 3 && (
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             type="button"
-                            onClick={closeDraftPolygon}
-                            className="mt-2 w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                            disabled={selectedIndices.length === 0}
+                            onClick={centerSelectedShapesX}
+                            className="rounded-lg border border-slate-300 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                           >
-                            ✓ Fermer la forme ({draftPoly.length} points)
+                            Centrer X
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            disabled={selectedIndices.length === 0}
+                            onClick={duplicateSelectedShapes}
+                            className="rounded-lg border border-slate-300 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            Dupliquer
+                          </button>
+                          <button
+                            type="button"
+                            disabled={selectedIndices.length === 0}
+                            onClick={deleteSelectedShapes}
+                            className="rounded-lg bg-red-600 py-1.5 text-[11px] font-bold text-white hover:bg-red-500 disabled:opacity-40"
+                          >
+                            Supprimer
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Options de symétrie, repères, grille aimantée et historique */}
+                      {/* Symétrie et repères */}
                       <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                        <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Symétrie & Repères mm
+                        </span>
+                        <div className="space-y-1.5">
+                          <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
                             <input type="checkbox" checked={drawMirrorX} onChange={(e) => setDrawMirrorX(e.target.checked)} className="accent-orange-600" />
-                            <span>Miroir G / D</span>
+                            <span>Miroir automatique Gauche / Droite</span>
                           </label>
-                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                          <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
                             <input type="checkbox" checked={drawMirrorY} onChange={(e) => setDrawMirrorY(e.target.checked)} className="accent-orange-600" />
-                            <span>Miroir H / B</span>
+                            <span>Miroir automatique Haut / Bas</span>
                           </label>
-                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                          <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
                             <input type="checkbox" checked={showDrawGuides} onChange={(e) => setShowDrawGuides(e.target.checked)} className="accent-orange-600" />
-                            <span>Repères</span>
+                            <span>Afficher repères 100 mm & axes</span>
                           </label>
                         </div>
 
@@ -1663,10 +1471,48 @@ function App() {
                             onClick={clearAllDrawnShapes}
                             className="rounded-lg border border-red-200 bg-red-50 py-1.5 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
                           >
-                            Effacer tout
+                            Tout effacer
                           </button>
                         </div>
                       </div>
+
+                      {/* Liste des objets dessinés */}
+                      {drawnBasePolys.length > 0 && (
+                        <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Objets tracés ({drawnBasePolys.length})
+                          </div>
+                          <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                            {drawnBasePolys.map((p, idx) => {
+                              const b = polyBounds(p);
+                              const isSel = selectedIndices.includes(idx);
+                              return (
+                                <div
+                                  key={idx}
+                                  onClick={() => { setDrawTool("select"); setSelectedIndices([idx]); }}
+                                  className={`flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[11px] ${
+                                    isSel ? "border-blue-400 bg-blue-50 text-blue-900 font-bold" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  <span>Forme #{idx + 1} ({Math.round(b.w)}×{Math.round(b.h)}mm)</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDrawnBasePolys((prev) => prev.filter((_, i) => i !== idx));
+                                      setSelectedIndices((prev) => prev.filter((i) => i !== idx));
+                                    }}
+                                    className="text-red-500 hover:text-red-700 px-1"
+                                    title="Supprimer cette forme"
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2098,7 +1944,7 @@ function App() {
           </aside>
         )}
 
-        {/* ==================== ZONE CENTRALE CAO 1:1 ==================== */}
+        {/* ==================== ZONE CENTRALE UNIFIÉE : DESSIN DIRECT & CAO 1:1 ==================== */}
         <main className="relative flex min-h-0 flex-col bg-slate-100 p-3 sm:p-4">
           {/* Barre d'outils flottante claire */}
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-600 shadow-xs">
@@ -2127,6 +1973,11 @@ function App() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              {isDirectDrawActive && cursorMm && (
+                <span className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700">
+                  X: {cursorMm[0]} mm · Y: {cursorMm[1]} mm
+                </span>
+              )}
               <button
                 onClick={() => setClientShowcaseMode((v) => !v)}
                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
@@ -2156,7 +2007,7 @@ function App() {
             </div>
           </div>
 
-          {/* Canvas SVG avec grille technique claire ou sombre */}
+          {/* Canvas SVG principal (supporte le dessin direct ET la visualisation 1:1) */}
           <div
             style={
               lightBackdrop
@@ -2184,16 +2035,43 @@ function App() {
               highlightFragile={highlightFragile}
               metalFinish={metalFinish}
               lightBackdrop={lightBackdrop}
+              directDraw={
+                isDirectDrawActive
+                  ? {
+                      tool: drawTool,
+                      basePolys: drawnBasePolys,
+                      selectedIndices,
+                      draftPoly,
+                      dragCurrentPt,
+                      previewDragPoly,
+                      mirrorX: drawMirrorX,
+                      mirrorY: drawMirrorY,
+                      showGuides: showDrawGuides,
+                      movingSelected,
+                      onPointerDown: onCanvasDrawDown,
+                      onPointerMove: onCanvasDrawMove,
+                      onPointerUp: onCanvasDrawUp,
+                    }
+                  : undefined
+              }
             />
 
-            {!trace && (
+            {!trace && !isDirectDrawActive && (
               <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 text-center">
                 <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
                   <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
                   <p className="mt-1 text-xs text-slate-600">
-                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong> ou tracez votre propre motif dans <strong className="text-slate-900">Dessiner ✎</strong>.
+                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong> pour tracer directement sur la tôle.
                   </p>
                 </div>
+              </div>
+            )}
+
+            {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && (
+              <div className="pointer-events-none absolute inset-x-4 top-6 text-center">
+                <span className="inline-block rounded-full border border-orange-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
+                  Tracez directement sur la tôle ci-dessous (Clic droit ou molette pour naviguer)
+                </span>
               </div>
             )}
 
@@ -2208,7 +2086,11 @@ function App() {
                 <span className="text-slate-300">•</span>
                 <span>Devis : <strong className="text-orange-600">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
               </div>
-              <span className="hidden text-slate-400 sm:inline">Molette : zoomer · Glisser : déplacer</span>
+              <span className="hidden text-slate-400 sm:inline">
+                {isDirectDrawActive
+                  ? "Clic gauche : tracer / sélectionner · Clic droit ou molette : déplacer & zoomer"
+                  : "Molette : zoomer · Glisser : déplacer"}
+              </span>
             </div>
           </div>
         </main>
@@ -2226,6 +2108,22 @@ function Stat({ k, v, hi }: { k: string; v: string; hi?: boolean }) {
   );
 }
 
+type DirectDrawProps = {
+  tool: DrawTool;
+  basePolys: Poly[];
+  selectedIndices: number[];
+  draftPoly: Poly;
+  dragCurrentPt: Pt | null;
+  previewDragPoly: Poly | null;
+  mirrorX: boolean;
+  mirrorY: boolean;
+  showGuides: boolean;
+  movingSelected: boolean;
+  onPointerDown: (sheetPt: Pt, shiftKey: boolean) => void;
+  onPointerMove: (sheetPt: Pt) => void;
+  onPointerUp: () => void;
+};
+
 function Preview({
   layout,
   w,
@@ -2238,6 +2136,7 @@ function Preview({
   highlightFragile,
   metalFinish,
   lightBackdrop,
+  directDraw,
 }: {
   layout: ReturnType<typeof computeLayout>;
   w: number;
@@ -2250,9 +2149,10 @@ function Preview({
   highlightFragile: boolean;
   metalFinish: "steel" | "corten" | "black" | "gold" | "inox";
   lightBackdrop: boolean;
+  directDraw?: DirectDrawProps;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [panning, setPanning] = useState(false);
   const lastPtRef = useRef<Pt | null>(null);
 
   const s = Math.max(w, layout.totalH);
@@ -2274,6 +2174,21 @@ function Preview({
   const pal = finishMap[metalFinish];
   const dimColor = lightBackdrop ? "#334155" : "#94a3b8";
 
+  const innerW = Math.max(200, w - 2 * margin);
+  const innerH = Math.max(200, h - 2 * margin);
+
+  function clientToSheetCoords(clientX: number, clientY: number): Pt | null {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const mapped = pt.matrixTransform(ctm.inverse());
+    return [mapped.x, mapped.y];
+  }
+
   function handleWheel(e: React.WheelEvent<SVGSVGElement>) {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -2282,35 +2197,69 @@ function Preview({
   }
 
   function handlePointerDown(e: React.PointerEvent<SVGSVGElement>) {
-    setDragging(true);
+    // Clic droit (button 2) ou molette (button 1) => déplacer le plan
+    if (directDraw && e.button === 0) {
+      const sheetPt = clientToSheetCoords(e.clientX, e.clientY);
+      if (sheetPt) directDraw.onPointerDown(sheetPt, e.shiftKey);
+      return;
+    }
+    setPanning(true);
     lastPtRef.current = [e.clientX, e.clientY];
   }
 
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
-    if (!dragging || !lastPtRef.current || !svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const dxPx = e.clientX - lastPtRef.current[0];
-    const dyPx = e.clientY - lastPtRef.current[1];
-    lastPtRef.current = [e.clientX, e.clientY];
-    const unitsPerPx = Math.max(vw / Math.max(1, rect.width), vh / Math.max(1, rect.height));
-    onPanChange([pan[0] - dxPx * unitsPerPx, pan[1] - dyPx * unitsPerPx]);
+    if (panning && lastPtRef.current && svgRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      const dxPx = e.clientX - lastPtRef.current[0];
+      const dyPx = e.clientY - lastPtRef.current[1];
+      lastPtRef.current = [e.clientX, e.clientY];
+      const unitsPerPx = Math.max(vw / Math.max(1, rect.width), vh / Math.max(1, rect.height));
+      onPanChange([pan[0] - dxPx * unitsPerPx, pan[1] - dyPx * unitsPerPx]);
+      return;
+    }
+    if (directDraw) {
+      const sheetPt = clientToSheetCoords(e.clientX, e.clientY);
+      if (sheetPt) directDraw.onPointerMove(sheetPt);
+    }
   }
 
   function handlePointerUp() {
-    setDragging(false);
-    lastPtRef.current = null;
+    if (panning) {
+      setPanning(false);
+      lastPtRef.current = null;
+      return;
+    }
+    if (directDraw) {
+      directDraw.onPointerUp();
+    }
   }
+
+  const cursorClass = panning
+    ? "cursor-grabbing"
+    : directDraw
+      ? directDraw.tool === "select"
+        ? directDraw.movingSelected
+          ? "cursor-grabbing"
+          : "cursor-pointer"
+        : "cursor-crosshair"
+      : "cursor-grab";
+
+  const majorX: number[] = [];
+  for (let x = 100; x < innerW; x += 100) majorX.push(x);
+  const majorY: number[] = [];
+  for (let y = 100; y < innerH; y += 100) majorY.push(y);
 
   return (
     <svg
       ref={svgRef}
       viewBox={`${vx} ${vy} ${vw} ${vh}`}
+      onContextMenu={(e) => { if (directDraw) e.preventDefault(); }}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
-      className={`h-full w-full select-none touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+      className={`h-full w-full select-none touch-none ${cursorClass}`}
     >
       <defs>
         <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -2356,6 +2305,126 @@ function Preview({
           strokeDasharray={`${s * 0.01} ${s * 0.006}`}
         />
       )}
+
+      {/* --- CALQUE INTERACTIF DE DESSIN DIRECT SUR LA TÔLE --- */}
+      {directDraw && (
+        <g transform={`translate(${margin}, ${margin})`} className="pointer-events-none">
+          {/* Repères millimétrés sur la tôle */}
+          {directDraw.showGuides && (
+            <g>
+              {majorX.map((gx) => (
+                <g key={`gx-${gx}`}>
+                  <line x1={gx} y1={0} x2={gx} y2={innerH} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
+                  <text x={gx + 3} y={fs * 0.85} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
+                    {gx}
+                  </text>
+                </g>
+              ))}
+              {majorY.map((gy) => (
+                <g key={`gy-${gy}`}>
+                  <line x1={0} y1={gy} x2={innerW} y2={gy} stroke="#ffffff" strokeOpacity={0.14} strokeWidth={sw * 0.8} />
+                  <text x={4} y={gy - 3} fill="#ffffff" fillOpacity={0.55} fontSize={fs * 0.55} fontFamily="monospace">
+                    {gy}
+                  </text>
+                </g>
+              ))}
+              {/* Axes centraux de symétrie */}
+              <line
+                x1={innerW / 2}
+                y1={0}
+                x2={innerW / 2}
+                y2={innerH}
+                stroke={directDraw.mirrorX ? "#f97316" : "#ffffff"}
+                strokeOpacity={directDraw.mirrorX ? 0.85 : 0.25}
+                strokeWidth={sw * 1.2}
+                strokeDasharray={`${s * 0.01} ${s * 0.006}`}
+              />
+              <line
+                x1={0}
+                y1={innerH / 2}
+                x2={innerW}
+                y2={innerH / 2}
+                stroke={directDraw.mirrorY ? "#f97316" : "#ffffff"}
+                strokeOpacity={directDraw.mirrorY ? 0.85 : 0.25}
+                strokeWidth={sw * 1.2}
+                strokeDasharray={`${s * 0.01} ${s * 0.006}`}
+              />
+            </g>
+          )}
+
+          {/* Encadrement bleu & cotes des objets sélectionnés */}
+          {directDraw.basePolys.map((p, idx) => {
+            if (!directDraw.selectedIndices.includes(idx)) return null;
+            const b = polyBounds(p);
+            return (
+              <g key={`sel-${idx}`}>
+                <path d={polyToPath(p)} fill="rgba(59,130,246,0.22)" stroke="#3b82f6" strokeWidth={sw * 1.8} />
+                <rect
+                  x={b.minX - sw * 2}
+                  y={b.minY - sw * 2}
+                  width={b.w + sw * 4}
+                  height={b.h + sw * 4}
+                  fill="none"
+                  stroke="#60a5fa"
+                  strokeWidth={sw * 1.2}
+                  strokeDasharray={`${s * 0.007} ${s * 0.004}`}
+                />
+                <text
+                  x={b.cx}
+                  y={b.minY - fs * 0.35}
+                  textAnchor="middle"
+                  fill="#93c5fd"
+                  fontWeight="bold"
+                  fontSize={fs * 0.72}
+                  fontFamily="monospace"
+                >
+                  {Math.round(b.w)} × {Math.round(b.h)} mm
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Aperçu forme en cours de tracé */}
+          {directDraw.previewDragPoly && (
+            <path
+              d={polyToPath(directDraw.previewDragPoly)}
+              fill="rgba(249,115,22,0.25)"
+              stroke="#fb923c"
+              strokeWidth={sw * 1.6}
+              strokeDasharray={`${s * 0.008} ${s * 0.005}`}
+            />
+          )}
+
+          {/* Aperçu polygone ou main levée en cours */}
+          {directDraw.draftPoly.length > 0 && (
+            <>
+              <polyline
+                points={[
+                  ...directDraw.draftPoly,
+                  ...(directDraw.dragCurrentPt && directDraw.tool === "polygon" ? [directDraw.dragCurrentPt] : []),
+                ]
+                  .map(([x, y]) => `${x},${y}`)
+                  .join(" ")}
+                fill="none"
+                stroke="#fb923c"
+                strokeWidth={sw * 1.6}
+              />
+              {directDraw.draftPoly.map(([px, py], idx) => (
+                <circle
+                  key={idx}
+                  cx={px}
+                  cy={py}
+                  r={sw * 3.5}
+                  fill={idx === 0 ? "#22c55e" : "#ffffff"}
+                  stroke="#0f172a"
+                  strokeWidth={sw}
+                />
+              ))}
+            </>
+          )}
+        </g>
+      )}
+
       <g fill={dimColor} stroke={dimColor} className="font-mono" fontSize={fs} strokeWidth={sw}>
         <line x1={0} y1={H + pad * 0.45} x2={w} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
         <line x1={0} y1={H} x2={0} y2={H + pad * 0.55} strokeDasharray="4 4" />
