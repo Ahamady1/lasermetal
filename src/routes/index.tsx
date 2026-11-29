@@ -243,6 +243,180 @@ function buildDecorativeBorderPolys(
   return polys;
 }
 
+// --- PARSEUR IMPORT EXTERNE DXF & SVG ---
+function normalizeImportedPolys(rawPolys: Poly[]): { polys: Poly[]; w: number; h: number } {
+  const valid = rawPolys.filter((p) => p.length >= 3 && polyArea(p) > 0.1);
+  if (valid.length === 0) return { polys: [], w: 0, h: 0 };
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of valid) {
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+
+  // Filtrer le cadre extérieur s'il englobe tout le dessin (>98% de la boîte englobante)
+  const totalW = Math.max(1, maxX - minX);
+  const totalH = Math.max(1, maxY - minY);
+  const boxArea = totalW * totalH;
+  const innerOnly = valid.filter((p) => polyArea(p) < boxArea * 0.96);
+  const chosen = innerOnly.length > 0 ? innerOnly : valid;
+
+  minX = Infinity; minY = Infinity; maxX = -Infinity; maxY = -Infinity;
+  for (const poly of chosen) {
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+
+  const w = Math.max(10, maxX - minX);
+  const h = Math.max(10, maxY - minY);
+  const normalized = chosen.map((p) => p.map(([x, y]) => [x - minX, y - minY] as Pt));
+  return { polys: normalized, w, h };
+}
+
+function parseExternalDXF(dxfText: string): { polys: Poly[]; w: number; h: number } {
+  const lines = dxfText.split(/\r?\n/).map((l) => l.trim());
+  const pairs: { code: number; val: string }[] = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = parseInt(lines[i]!, 10);
+    if (!Number.isNaN(code)) pairs.push({ code, val: lines[i + 1]! });
+  }
+
+  const polys: Poly[] = [];
+  let inEntities = false;
+  let entityType = "";
+  let pts: Poly = [];
+  let cx = 0, cy = 0, radius = 0;
+  let lastX = 0, lastY = 0;
+  let hasX = false;
+
+  const flushEntity = () => {
+    if (entityType === "LWPOLYLINE" || entityType === "POLYLINE") {
+      if (pts.length >= 3) {
+        // Inverser Y car l'axe Y AutoCAD pointe vers le haut
+        polys.push(pts.map(([x, y]) => [x, -y] as Pt));
+      }
+    } else if (entityType === "CIRCLE" && radius > 0) {
+      const circle: Poly = [];
+      for (let k = 0; k < 36; k++) {
+        const a = (k / 36) * Math.PI * 2;
+        circle.push([cx + Math.cos(a) * radius, -(cy + Math.sin(a) * radius)]);
+      }
+      polys.push(circle);
+    }
+    pts = [];
+    radius = 0;
+    hasX = false;
+  };
+
+  for (let i = 0; i < pairs.length; i++) {
+    const { code, val } = pairs[i]!;
+    if (code === 2 && val === "ENTITIES") {
+      inEntities = true;
+      continue;
+    }
+    if (!inEntities) continue;
+    if (code === 0) {
+      flushEntity();
+      if (val === "ENDSEC" || val === "EOF") break;
+      entityType = val;
+      continue;
+    }
+
+    if (entityType === "LWPOLYLINE") {
+      if (code === 10) {
+        lastX = parseFloat(val);
+        hasX = true;
+      } else if (code === 20 && hasX) {
+        lastY = parseFloat(val);
+        pts.push([lastX, lastY]);
+        hasX = false;
+      }
+    } else if (entityType === "VERTEX") {
+      if (code === 10) lastX = parseFloat(val);
+      else if (code === 20) pts.push([lastX, parseFloat(val)]);
+    } else if (entityType === "CIRCLE") {
+      if (code === 10) cx = parseFloat(val);
+      else if (code === 20) cy = parseFloat(val);
+      else if (code === 40) radius = parseFloat(val);
+    }
+  }
+  flushEntity();
+
+  return normalizeImportedPolys(polys);
+}
+
+function parseExternalSVG(svgText: string): { polys: Poly[]; w: number; h: number } {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(svgText, "image/svg+xml");
+  const svgEl = doc.querySelector("svg");
+  if (!svgEl) return { polys: [], w: 0, h: 0 };
+
+  const host = document.createElement("div");
+  host.style.position = "fixed";
+  host.style.left = "-99999px";
+  host.style.top = "-99999px";
+  host.style.visibility = "hidden";
+  const cloned = svgEl.cloneNode(true) as SVGSVGElement;
+  host.appendChild(cloned);
+  document.body.appendChild(host);
+
+  const polys: Poly[] = [];
+  try {
+    const geomEls = cloned.querySelectorAll("path, polygon, polyline, rect, circle, ellipse");
+    geomEls.forEach((el) => {
+      const geom = el as SVGGeometryElement;
+      if (typeof geom.getTotalLength !== "function") return;
+      const len = geom.getTotalLength();
+      if (!len || len < 1) return;
+
+      // Découper les sous-tracés d'un <path> contenant plusieurs M...Z
+      if (el.tagName.toLowerCase() === "path") {
+        const d = el.getAttribute("d") || "";
+        const subPaths = d.split(/(?=[Mm])/).map((s) => s.trim()).filter(Boolean);
+        if (subPaths.length > 1) {
+          for (const sub of subPaths) {
+            const tempPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            tempPath.setAttribute("d", sub);
+            cloned.appendChild(tempPath);
+            const subLen = tempPath.getTotalLength();
+            if (subLen > 1) {
+              const steps = Math.min(180, Math.max(12, Math.round(subLen / 3)));
+              const poly: Poly = [];
+              for (let s = 0; s < steps; s++) {
+                const p = tempPath.getPointAtLength((s / steps) * subLen);
+                poly.push([p.x, p.y]);
+              }
+              polys.push(poly);
+            }
+            cloned.removeChild(tempPath);
+          }
+          return;
+        }
+      }
+
+      const steps = Math.min(200, Math.max(12, Math.round(len / 3)));
+      const poly: Poly = [];
+      for (let s = 0; s < steps; s++) {
+        const p = geom.getPointAtLength((s / steps) * len);
+        poly.push([p.x, p.y]);
+      }
+      polys.push(poly);
+    });
+  } finally {
+    document.body.removeChild(host);
+  }
+
+  return normalizeImportedPolys(polys);
+}
+
 type DrawTool = "select" | "freehand" | "polygon" | "circle" | "rect" | "diamond" | "star";
 
 function buildShapePoly(tool: DrawTool, p0: Pt, p1: Pt): Poly {
@@ -337,11 +511,18 @@ function mirrorPolys(basePolys: Poly[], areaW: number, areaH: number, mirrorX: b
   return out;
 }
 
+function mirrorPolysHorizontal(polys: Poly[], leafW: number): Poly[] {
+  return polys.map((p) => [...p].reverse().map(([x, y]) => [leafW - x, y] as Pt));
+}
+
 // --- TYPES ET CONSTANTES DE SAUVEGARDE ---
+type SourceTabId = "image" | "text" | "library" | "custom" | "draw" | "vector_import";
+
 type ProjectSnapshot = {
-  sourceTab: "image" | "text" | "library" | "custom" | "draw";
+  sourceTab: SourceTabId;
   activeCustomId: CustomAutoDesignId | null;
   activeLibraryId: LibraryMotifId | null;
+  importedVectorName?: string | null;
   drawnBasePolys: Poly[];
   drawMirrorX: boolean;
   drawMirrorY: boolean;
@@ -352,6 +533,8 @@ type ProjectSnapshot = {
   preset: string;
   w: number;
   h: number;
+  isDoubleLeaf?: boolean;
+  centerGapMm?: number;
   angle: number;
   margin: number;
   kickplateMm: number;
@@ -399,9 +582,10 @@ function App() {
 
   // --- NAVIGATION DU STUDIO ---
   const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
-  const [sourceTab, setSourceTab] = useState<"image" | "text" | "library" | "custom" | "draw">("custom");
+  const [sourceTab, setSourceTab] = useState<SourceTabId>("custom");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
+  const [importedVectorName, setImportedVectorName] = useState<string | null>(null);
   const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
 
   // --- ÉTATS SAUVEGARDE AUTOMATIQUE & BIBLIOTHÈQUE PROJETS ---
@@ -449,10 +633,12 @@ function App() {
 
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
-  // --- ÉTATS TÔLERIE & MACHINE ---
+  // --- ÉTATS TÔLERIE, PORTAIL 2 BATTANTS & MACHINE ---
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
+  const [isDoubleLeaf, setIsDoubleLeaf] = useState(false);
+  const [centerGapMm, setCenterGapMm] = useState(12);
   const [angle, setAngle] = useState(0);
   const [margin, setMargin] = useState(35);
   const [kickplateMm, setKickplateMm] = useState(650);
@@ -474,8 +660,11 @@ function App() {
   const [metalFinish, setMetalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox">("steel");
   const [lightBackdrop, setLightBackdrop] = useState(true);
 
-  const innerDrawW = Math.max(200, w - 2 * margin);
-  const innerDrawH = Math.max(200, h - 2 * margin);
+  // Largeur d'un vantail (si 2 battants : (largeur totale - jeu central) / 2)
+  const leafW = isDoubleLeaf ? Math.max(250, Math.round((w - centerGapMm) / 2)) : w;
+  const leafH = h;
+  const innerDrawW = Math.max(200, leafW - 2 * margin);
+  const innerDrawH = Math.max(200, leafH - 2 * margin);
 
   const activeProject = useMemo(
     () => savedProjects.find((p) => p.id === activeProjectId) ?? null,
@@ -483,11 +672,8 @@ function App() {
   );
 
   function buildCurrentSnapshot(): ProjectSnapshot {
-    const nextW = w;
-    const nextH = h;
-    const nextMargin = margin;
-    const nextInnerW = Math.max(200, nextW - 2 * nextMargin);
-    const nextInnerH = Math.max(200, nextH - 2 * nextMargin);
+    const nextInnerW = Math.max(200, leafW - 2 * margin);
+    const nextInnerH = Math.max(200, leafH - 2 * margin);
 
     let effectiveTrace = trace;
     if (sourceTab === "draw") {
@@ -506,6 +692,7 @@ function App() {
       sourceTab,
       activeCustomId,
       activeLibraryId,
+      importedVectorName,
       drawnBasePolys,
       drawMirrorX,
       drawMirrorY,
@@ -514,10 +701,12 @@ function App() {
       stencilBridge,
       trace: effectiveTrace,
       preset,
-      w: nextW,
-      h: nextH,
+      w,
+      h,
+      isDoubleLeaf,
+      centerGapMm,
       angle,
-      margin: nextMargin,
+      margin,
       kickplateMm,
       borderStyle,
       mode,
@@ -535,8 +724,11 @@ function App() {
   function applySnapshot(s: ProjectSnapshot) {
     const nextW = s.w ?? 900;
     const nextH = s.h ?? 2100;
+    const nextDouble = !!s.isDoubleLeaf;
+    const nextGap = s.centerGapMm ?? 12;
     const nextMargin = s.margin ?? 35;
-    const nextInnerW = Math.max(200, nextW - 2 * nextMargin);
+    const nextLeafW = nextDouble ? Math.max(250, Math.round((nextW - nextGap) / 2)) : nextW;
+    const nextInnerW = Math.max(200, nextLeafW - 2 * nextMargin);
     const nextInnerH = Math.max(200, nextH - 2 * nextMargin);
     const nextSourceTab = s.sourceTab ?? "custom";
     const nextDrawn = s.drawnBasePolys ?? [];
@@ -546,6 +738,7 @@ function App() {
     setSourceTab(nextSourceTab);
     setActiveCustomId(s.activeCustomId ?? null);
     setActiveLibraryId(s.activeLibraryId ?? null);
+    setImportedVectorName(s.importedVectorName ?? null);
     setDrawnBasePolys(nextDrawn);
     setSelectedIndices([]);
     setDraftPoly([]);
@@ -570,6 +763,8 @@ function App() {
     setPreset(s.preset ?? "p1");
     setW(nextW);
     setH(nextH);
+    setIsDoubleLeaf(nextDouble);
+    setCenterGapMm(nextGap);
     setAngle(s.angle ?? 0);
     setMargin(nextMargin);
     setKickplateMm(s.kickplateMm ?? 650);
@@ -627,7 +822,10 @@ function App() {
         try {
           const lightSnap: ProjectSnapshot = {
             ...snap,
-            trace: activeCustomId || activeLibraryId || sourceTab === "draw" || sourceTab === "text" ? snap.trace : null,
+            trace:
+              activeCustomId || activeLibraryId || sourceTab === "draw" || sourceTab === "text" || sourceTab === "vector_import"
+                ? snap.trace
+                : null,
           };
           localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(lightSnap));
           setLastAutoSaveTime(nowStr);
@@ -636,7 +834,6 @@ function App() {
         }
       }
 
-      // Si un projet enregistré est ouvert, synchroniser automatiquement ses modifications
       if (activeProjectId) {
         setSavedProjects((prev) => {
           const exists = prev.some((p) => p.id === activeProjectId);
@@ -647,7 +844,7 @@ function App() {
           try {
             localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(updated));
           } catch {
-            // Ignore quota
+            // Ignore
           }
           return updated;
         });
@@ -660,6 +857,7 @@ function App() {
     sourceTab,
     activeCustomId,
     activeLibraryId,
+    importedVectorName,
     drawnBasePolys,
     drawMirrorX,
     drawMirrorY,
@@ -670,6 +868,8 @@ function App() {
     preset,
     w,
     h,
+    isDoubleLeaf,
+    centerGapMm,
     angle,
     margin,
     kickplateMm,
@@ -782,6 +982,7 @@ function App() {
     localStorage.removeItem(AUTOSAVE_KEY);
     setActiveCustomId(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setDrawnBasePolys([]);
     setSelectedIndices([]);
     setDraftPoly([]);
@@ -873,19 +1074,28 @@ function App() {
   }, [source, rectified, threshold, invert, symH, symV, sourceTab]);
 
   const isStair = PRESETS.find((p) => p.id === preset)?.stair ?? false;
-  const effAngle = isStair ? angle : 0;
+  const effAngle = isStair && !isDoubleLeaf ? angle : 0;
 
+  // Calcul du vantail gauche (ou vantail unique)
   const baseLayout = useMemo(
-    () => computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, { w, h, margin, mode, tileW, angleDeg: effAngle }),
-    [trace, w, h, margin, mode, tileW, effAngle],
+    () =>
+      computeLayout(trace?.polys ?? [], trace?.w ?? 0, trace?.h ?? 0, {
+        w: leafW,
+        h: leafH,
+        margin,
+        mode,
+        tileW,
+        angleDeg: effAngle,
+      }),
+    [trace, leafW, leafH, margin, mode, tileW, effAngle],
   );
 
   const borderPolys = useMemo(
-    () => (trace ? buildDecorativeBorderPolys(w, h, margin, borderStyle, effAngle) : []),
-    [trace, w, h, margin, borderStyle, effAngle],
+    () => (trace ? buildDecorativeBorderPolys(leafW, leafH, margin, borderStyle, effAngle) : []),
+    [trace, leafW, leafH, margin, borderStyle, effAngle],
   );
 
-  const layout = useMemo(() => {
+  const leftLeafLayout = useMemo(() => {
     if (borderPolys.length === 0) return baseLayout;
     return {
       ...baseLayout,
@@ -893,11 +1103,52 @@ function App() {
     };
   }, [baseLayout, borderPolys]);
 
-  const stats = sheetStats(w, h, thick, layout.cutoutAreaM2);
+  // Vantail droit en symétrie miroir exacte (si mode Portail 2 Battants)
+  const rightLeafCuts = useMemo(
+    () => (isDoubleLeaf ? mirrorPolysHorizontal(leftLeafLayout.cuts, leafW) : []),
+    [isDoubleLeaf, leftLeafLayout.cuts, leafW],
+  );
+
+  // Statistiques globales (multipliées par 2 si Portail 2 Battants)
+  const leafMultiplier = isDoubleLeaf ? 2 : 1;
+  const singleStats = sheetStats(leafW, leafH, thick, leftLeafLayout.cutoutAreaM2);
+  const stats = {
+    grossArea: singleStats.grossArea * leafMultiplier,
+    netArea: singleStats.netArea * leafMultiplier,
+    grossWeight: singleStats.grossWeight * leafMultiplier,
+    netWeight: singleStats.netWeight * leafMultiplier,
+  };
+  const totalCutLengthMeters = leftLeafLayout.cutLengthMeters * leafMultiplier;
+  const totalContourCount = leftLeafLayout.cuts.length * leafMultiplier;
 
   const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
-  const estimatedCutCost = Math.round(layout.cutLengthMeters * cutPricePerMeter);
+  const estimatedCutCost = Math.round(totalCutLengthMeters * cutPricePerMeter);
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
+
+  // --- IMPORT EXTERNE DXF / SVG ---
+  async function handleVectorFileImport(file?: File) {
+    if (!file) return;
+    setBusy("Lecture du fichier vectoriel DXF / SVG…");
+    setErr(null);
+    setActiveCustomId(null);
+    setActiveLibraryId(null);
+    try {
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      const parsed = lower.endsWith(".dxf") ? parseExternalDXF(text) : parseExternalSVG(text);
+      if (parsed.polys.length === 0) {
+        setErr("Aucun contour fermé exploitable trouvé dans ce fichier DXF / SVG.");
+        setBusy(null);
+        return;
+      }
+      setImportedVectorName(file.name);
+      setMode("fit");
+      setTrace(parsed);
+    } catch {
+      setErr("Erreur lors de la lecture du fichier DXF / SVG.");
+    }
+    setBusy(null);
+  }
 
   // --- GESTIONNAIRES DE DESSIN SUR LE GRAND PLAN CENTRAL ---
   function snapInnerPt(rawInner: Pt): Pt {
@@ -932,6 +1183,7 @@ function App() {
     const pt = snapInnerPt(rawInner);
     setActiveCustomId(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setMode("fit");
 
     if (drawTool === "select") {
@@ -1145,9 +1397,35 @@ function App() {
 
   function executeExport(target: "dxf" | "svg" | "pdf") {
     if (target === "dxf") {
-      download(`${name}.dxf`, toDXF(layout.outer, layout.cuts, layout.totalH, layout.floatingIndices), "application/dxf");
+      if (isDoubleLeaf) {
+        download(
+          `${name}_Vantail_Gauche.dxf`,
+          toDXF(leftLeafLayout.outer, leftLeafLayout.cuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+          "application/dxf",
+        );
+        setTimeout(() => {
+          download(
+            `${name}_Vantail_Droit.dxf`,
+            toDXF(leftLeafLayout.outer, rightLeafCuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+            "application/dxf",
+          );
+        }, 300);
+      } else {
+        download(
+          `${name}.dxf`,
+          toDXF(leftLeafLayout.outer, leftLeafLayout.cuts, leftLeafLayout.totalH, leftLeafLayout.floatingIndices),
+          "application/dxf",
+        );
+      }
     } else if (target === "svg") {
-      download(`${name}.svg`, toSVG(layout.outer, layout.cuts, w, layout.totalH), "image/svg+xml");
+      if (isDoubleLeaf) {
+        download(`${name}_Vantail_Gauche.svg`, toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+        setTimeout(() => {
+          download(`${name}_Vantail_Droit.svg`, toSVG(leftLeafLayout.outer, rightLeafCuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+        }, 300);
+      } else {
+        download(`${name}.svg`, toSVG(leftLeafLayout.outer, leftLeafLayout.cuts, leafW, leftLeafLayout.totalH), "image/svg+xml");
+      }
     } else if (target === "pdf") {
       openQuotePDF();
     }
@@ -1187,6 +1465,7 @@ function App() {
     if (!f) return;
     setActiveCustomId(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setErr(null); setTrace(null); setRectified(null);
     setCorners([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
     const res = await fileToDataUrl(f);
@@ -1217,6 +1496,7 @@ function App() {
     if (!src) return;
     setActiveCustomId(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setBusy("Vectorisation haute précision…"); setErr(null);
     try {
       const img = await loadImage(src);
@@ -1276,6 +1556,7 @@ function App() {
   function applyStencilText() {
     setActiveCustomId(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setErr(null);
     const res = generateStencilTextPolys(stencilText, stencilBridge);
     if (res.polys.length === 0) {
@@ -1288,6 +1569,7 @@ function App() {
   function applyLibraryMotif(type: LibraryMotifId) {
     setActiveCustomId(null);
     setActiveLibraryId(type);
+    setImportedVectorName(null);
     setErr(null);
     setTrace(generateLibraryMotif(type));
   }
@@ -1295,6 +1577,7 @@ function App() {
   function applyCustomSizedMotif(id: CustomAutoDesignId) {
     setErr(null);
     setActiveLibraryId(null);
+    setImportedVectorName(null);
     setActiveCustomId(id);
     setMode("fit");
     setTrace(generateCustomSizedMotif(id, innerDrawW, innerDrawH, { kickplateMm }));
@@ -1303,7 +1586,11 @@ function App() {
   function pickPreset(id: string) {
     setPreset(id);
     const p = PRESETS.find((x) => x.id === id);
-    if (p) { setW(p.w); setH(p.h); }
+    if (p) {
+      setW(p.w);
+      setH(p.h);
+      setIsDoubleLeaf(!!p.doubleLeaf);
+    }
   }
 
   function resetView() {
@@ -1320,9 +1607,25 @@ function App() {
       gold: "Finition Dorée / Laiton",
       inox: "Acier Inoxydable brossé",
     };
-    const svgPlan = toSVG(layout.outer, layout.cuts, w, layout.totalH)
-      .replace(/width="[^"]*"/, 'width="100%"')
-      .replace(/height="[^"]*"/, 'height="340"');
+
+    const totalPlanW = isDoubleLeaf ? leafW * 2 + centerGapMm : leafW;
+    const rightOffset = leafW + centerGapMm;
+    const svgPlan = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="340" viewBox="0 0 ${totalPlanW} ${leftLeafLayout.totalH}">
+  <g fill="none" stroke-width="1.2">
+    <path stroke="#0f172a" d="${polyToPath(leftLeafLayout.outer)}"/>
+    <path stroke="#ea580c" d="${leftLeafLayout.cuts.map(polyToPath).join("")}"/>
+    ${
+      isDoubleLeaf
+        ? `<g transform="translate(${rightOffset}, 0)">
+            <path stroke="#0f172a" d="${polyToPath(leftLeafLayout.outer)}"/>
+            <path stroke="#ea580c" d="${rightLeafCuts.map(polyToPath).join("")}"/>
+          </g>`
+        : ""
+    }
+  </g>
+</svg>`;
+
     const today = new Date().toLocaleDateString("fr-FR");
     const ref = `DEV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -1369,11 +1672,11 @@ function App() {
     <div class="box">
       <h3>Client / Chantier</h3>
       <strong>${escapeHtml(clientName.trim() || "Client Particulier / Professionnel")}</strong><br/>
-      Ouvrage : ${PRESETS.find((p) => p.id === preset)?.label || "Sur mesure"}
+      Configuration : ${isDoubleLeaf ? `Portail 2 Battants Symétriques (2 × ${leafW}×${leafH} mm, jeu ${centerGapMm} mm)` : `Vantail simple (${leafW}×${leafH} mm)`}
     </div>
     <div class="box">
       <h3>Spécifications Tôlerie</h3>
-      Dimensions : <strong>${w} × ${h} mm</strong> (Cadre soudure : ${margin} mm)<br/>
+      Dimensions totales : <strong>${w} × ${h} mm</strong> (Cadre soudure : ${margin} mm)<br/>
       Épaisseur : <strong>${thick} mm</strong> · Procédé : <strong>${machineType === "laser" ? "Laser Fibre" : "Plasma CNC"}</strong> · Finition : <strong>${finishLabels[metalFinish]}</strong>
     </div>
   </div>
@@ -1381,7 +1684,7 @@ function App() {
   <div class="plan">
     ${svgPlan}
     <div style="font-size:11px;color:#475569;margin-top:6px;">
-      Plan coté 1:1 · Contours intérieurs : ${layout.cuts.length} · Surface ajourée : ${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %
+      Plan coté 1:1 · Contours intérieurs totaux : ${totalContourCount} · Surface ajourée : ${(((stats.grossArea - stats.netArea) / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %
     </div>
   </div>
 
@@ -1396,14 +1699,14 @@ function App() {
     </thead>
     <tbody>
       <tr>
-        <td>Tôle acier épaisseur ${thick} mm (Poids net découpé : ${stats.netWeight.toFixed(1)} kg)</td>
+        <td>Tôle acier épaisseur ${thick} mm (${isDoubleLeaf ? "2 vantaux" : "1 tôle"}, poids net : ${stats.netWeight.toFixed(1)} kg)</td>
         <td class="right">${stats.grossWeight.toFixed(1)} kg (brut)</td>
         <td class="right">${steelPricePerKg.toLocaleString("fr-FR")} FCFA/kg</td>
         <td class="right">${estimatedSteelCost.toLocaleString("fr-FR")} FCFA</td>
       </tr>
       <tr>
-        <td>Découpe ${machineType === "laser" ? "laser fibre" : "plasma CNC"} haute précision (${layout.cuts.length} contours)</td>
-        <td class="right">${layout.cutLengthMeters.toFixed(2)} m</td>
+        <td>Découpe ${machineType === "laser" ? "laser fibre" : "plasma CNC"} haute précision (${totalContourCount} contours)</td>
+        <td class="right">${totalCutLengthMeters.toFixed(2)} m</td>
         <td class="right">${cutPricePerMeter.toLocaleString("fr-FR")} FCFA/m</td>
         <td class="right">${estimatedCutCost.toLocaleString("fr-FR")} FCFA</td>
       </tr>
@@ -1520,7 +1823,6 @@ function App() {
               </button>
             </div>
 
-            {/* Si un projet est déjà ouvert : bouton direct de mise à jour */}
             {activeProject && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
                 <div className="min-w-0">
@@ -1537,7 +1839,6 @@ function App() {
               </div>
             )}
 
-            {/* Enregistrer sous un nouveau nom */}
             <form onSubmit={saveAsNewProject} className="mb-4 flex gap-2">
               <input
                 className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-orange-500 focus:bg-white"
@@ -1557,7 +1858,6 @@ function App() {
               </button>
             </form>
 
-            {/* Export / Import fichier JSON et Nouveau projet */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
               <div className="flex items-center gap-2">
                 <button
@@ -1581,7 +1881,6 @@ function App() {
               </button>
             </div>
 
-            {/* Liste des projets sauvegardés */}
             <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
               {savedProjects.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500">
@@ -1657,7 +1956,15 @@ function App() {
             </div>
 
             <p className="mb-4 text-xs leading-relaxed text-slate-600">
-              Saisissez votre <strong className="text-slate-900">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
+              {isDoubleLeaf && pendingExport !== "pdf" ? (
+                <>
+                  Mode <strong className="text-orange-600">Portail 2 Battants</strong> : 2 fichiers {pendingExport.toUpperCase()} symétriques (Vantail Gauche + Vantail Droit) seront téléchargés. Saisissez votre code :
+                </>
+              ) : (
+                <>
+                  Saisissez votre <strong className="text-slate-900">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
+                </>
+              )}
             </p>
 
             <form onSubmit={confirmProtectedExport} className="space-y-3.5">
@@ -1722,10 +2029,13 @@ function App() {
         </div>
 
         {/* Résumé rapide au centre */}
-        <div className="hidden items-center gap-4 rounded-full border border-slate-200 bg-slate-50 px-4 py-1 font-mono text-xs text-slate-600 xl:flex">
-          <span>Ouvrage : <strong className="text-slate-900">{w} × {h} mm</strong></span>
+        <div className="hidden items-center gap-3.5 rounded-full border border-slate-200 bg-slate-50 px-4 py-1 font-mono text-xs text-slate-600 xl:flex">
+          <span>
+            {isDoubleLeaf ? "Portail 2V :" : "Ouvrage :"}{" "}
+            <strong className="text-slate-900">{w} × {h} mm</strong>
+          </span>
           <span className="text-slate-300">|</span>
-          <span>Épaisseur : <strong className="text-slate-900">{thick} mm</strong></span>
+          <span>Ép. : <strong className="text-slate-900">{thick} mm</strong></span>
           <span className="text-slate-300">|</span>
           <span>Poids net : <strong className="text-orange-600">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
@@ -1750,14 +2060,14 @@ function App() {
             disabled={!trace}
             onClick={() => requestProtectedExport("svg")}
           >
-            SVG
+            {isDoubleLeaf ? "SVG (×2)" : "SVG"}
           </button>
           <button
             className="rounded-lg bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
             disabled={!trace}
             onClick={() => requestProtectedExport("dxf")}
           >
-            Export DXF 1:1
+            {isDoubleLeaf ? "Export 2 DXF 1:1" : "Export DXF 1:1"}
           </button>
           <button
             className="ml-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
@@ -1821,12 +2131,13 @@ function App() {
                       { id: "custom", label: "Sur Mesure ★" },
                       { id: "draw", label: "Dessiner ✎" },
                       { id: "library", label: "Catalogue" },
+                      { id: "vector_import", label: "DXF / SVG" },
                       { id: "image", label: "Photo" },
                       { id: "text", label: "Texte" },
                     ].map((tab) => (
                       <button
                         key={tab.id}
-                        onClick={() => setSourceTab(tab.id as typeof sourceTab)}
+                        onClick={() => setSourceTab(tab.id as SourceTabId)}
                         className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
                           sourceTab === tab.id
                             ? "bg-white text-slate-900 shadow-xs"
@@ -1838,15 +2149,68 @@ function App() {
                     ))}
                   </div>
 
+                  {/* --- IMPORT EXTERNE DXF / SVG --- */}
+                  {sourceTab === "vector_import" && (
+                    <div className="space-y-3 text-xs">
+                      <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
+                        Importez un tracé vectoriel issu d'<strong>Adobe Illustrator, AutoCAD, Inkscape ou CorelDRAW</strong> (<code>.dxf</code> ou <code>.svg</code>) pour le calibrer en millimètres.
+                      </div>
+
+                      <label className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-orange-500 hover:bg-orange-50/40">
+                        <span className="text-xs font-bold text-slate-900">
+                          {importedVectorName ? `Fichier : ${importedVectorName}` : "+ Importer un fichier .DXF ou .SVG"}
+                        </span>
+                        <span className="mt-1 text-[11px] text-slate-500">
+                          Supporte LWPOLYLINE, CIRCLE, ARC, LINE et chemins SVG
+                        </span>
+                        <input
+                          type="file"
+                          accept=".dxf,.svg,image/svg+xml"
+                          className="hidden"
+                          onChange={(e) => handleVectorFileImport(e.target.files?.[0])}
+                        />
+                      </label>
+
+                      {importedVectorName && trace && (
+                        <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+                          <div className="font-bold">✓ Tracé vectoriel importé</div>
+                          <div className="font-mono text-[11px] text-emerald-800">
+                            • Contours extraits : <strong>{trace.polys.length}</strong><br />
+                            • Dimensions natives : <strong>{Math.round(trace.w)} × {Math.round(trace.h)}</strong><br />
+                            • Adapté sur tôle : <strong>{leafW} × {leafH} mm</strong>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const scale = Math.min(innerDrawW / Math.max(1, trace.w), innerDrawH / Math.max(1, trace.h));
+                              const ox = (innerDrawW - trace.w * scale) / 2;
+                              const oy = (innerDrawH - trace.h * scale) / 2;
+                              const converted = trace.polys.map((p) =>
+                                p.map(([x, y]) => [ox + x * scale, oy + y * scale] as Pt),
+                              );
+                              setDrawnBasePolys(converted);
+                              setDrawMirrorX(false);
+                              setDrawMirrorY(false);
+                              setDrawTool("select");
+                              setSourceTab("draw");
+                            }}
+                            className="mt-1 w-full rounded-lg bg-slate-900 py-2 text-[11px] font-bold text-white hover:bg-orange-600"
+                          >
+                            Retoucher les formes dans « Dessiner ✎ »
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* --- PALETTE D'OUTILS POUR DESSINER DIRECTEMENT SUR LE GRAND PLAN --- */}
                   {sourceTab === "draw" && (
                     <div className="space-y-3 text-xs">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
                         <strong className="text-orange-700">Dessin direct sur la tôle à droite →</strong><br />
-                        Zone utile : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
+                        Zone utile {isDoubleLeaf ? "(vantail gauche, miroir auto à droite)" : ""} : <strong>{innerDrawW} × {innerDrawH} mm</strong>.
                       </div>
 
-                      {/* Outils */}
                       <div className="space-y-1.5">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Outil actif
@@ -1890,7 +2254,6 @@ function App() {
                         </button>
                       )}
 
-                      {/* Actions sur sélection */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -1926,7 +2289,6 @@ function App() {
                         </div>
                       </div>
 
-                      {/* Symétrie et repères */}
                       <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                           Symétrie & Repères mm
@@ -1984,7 +2346,6 @@ function App() {
                         </div>
                       </div>
 
-                      {/* Liste des objets dessinés */}
                       {drawnBasePolys.length > 0 && (
                         <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                           <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -2027,7 +2388,7 @@ function App() {
                   {sourceTab === "custom" && (
                     <div className="space-y-2.5">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
-                        14 modèles paramétriques recalculés sur <strong className="text-orange-700">{w} × {h} mm</strong> sans aucune déformation.
+                        14 modèles paramétriques recalculés sur <strong className="text-orange-700">{leafW} × {leafH} mm</strong> {isDoubleLeaf ? "(par vantail)" : ""} sans déformation.
                       </div>
                       <div className="space-y-2">
                         {CUSTOM_AUTO_DESIGNS.map((item) => {
@@ -2213,9 +2574,58 @@ function App() {
                 </>
               )}
 
-              {/* ==================== ÉTAPE 2 : TÔLE & CNC ==================== */}
+              {/* ==================== ÉTAPE 2 : TÔLE, PORTAIL 2 BATTANTS & CNC ==================== */}
               {studioStep === "sheet" && (
                 <div className="space-y-4 text-xs">
+                  {/* Sélecteur 1 Vantail / Portail 2 Battants Symétriques */}
+                  <div className="space-y-2.5 rounded-xl border border-orange-200 bg-orange-50/70 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-700">
+                      Configuration des vantaux
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-orange-200 bg-white p-1">
+                      <button
+                        type="button"
+                        onClick={() => setIsDoubleLeaf(false)}
+                        className={`rounded-md py-1.5 text-[11px] font-bold transition ${
+                          !isDoubleLeaf ? "bg-orange-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        1 Vantail / Panneau
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDoubleLeaf(true);
+                          if (w < 2000) setW(3600);
+                        }}
+                        className={`rounded-md py-1.5 text-[11px] font-bold transition ${
+                          isDoubleLeaf ? "bg-orange-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        2 Battants Symétriques
+                      </button>
+                    </div>
+
+                    {isDoubleLeaf && (
+                      <div className="space-y-2 pt-1 text-[11px] text-slate-700">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>Jeu central serrure / battue (mm) :</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={60}
+                            value={centerGapMm}
+                            onChange={(e) => setCenterGapMm(Math.max(0, +e.target.value))}
+                            className="w-20 rounded-lg border border-orange-300 bg-white px-2 py-1 text-right font-mono font-bold text-slate-900"
+                          />
+                        </div>
+                        <div className="rounded-lg border border-orange-200 bg-white px-2.5 py-1.5 font-mono text-[10px] text-slate-600">
+                          Chaque vantail : <strong className="text-orange-700">{leafW} × {leafH} mm</strong> · Export automatique en 2 DXF miroir.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                     <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Dimensions de l'ouvrage</div>
                     <div>
@@ -2238,7 +2648,9 @@ function App() {
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Largeur (mm)</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          {isDoubleLeaf ? "Largeur totale (mm)" : "Largeur (mm)"}
+                        </label>
                         <input
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900 outline-none focus:border-orange-500"
                           type="number"
@@ -2308,7 +2720,7 @@ function App() {
                       </div>
                     </div>
 
-                    {isStair && (
+                    {isStair && !isDoubleLeaf && (
                       <div>
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span className="font-medium text-slate-600">Inclinaison escalier</span>
@@ -2363,18 +2775,18 @@ function App() {
                       </div>
                     </div>
 
-                    {machineType === "plasma" && layout.cuts.length > 180 && (
+                    {machineType === "plasma" && totalContourCount > 180 && (
                       <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
-                        ⚡ Mode Plasma ({layout.cuts.length} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
+                        ⚡ Mode Plasma ({totalContourCount} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
                       </p>
                     )}
                   </div>
 
                   {trace && (
-                    <div className={`rounded-xl border p-3 ${layout.floatingIndices.length > 0 ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
-                      {layout.floatingIndices.length > 0 ? (
+                    <div className={`rounded-xl border p-3 ${leftLeafLayout.floatingIndices.length > 0 ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+                      {leftLeafLayout.floatingIndices.length > 0 ? (
                         <div className="space-y-1.5">
-                          <div className="font-bold">⚠ {layout.floatingIndices.length} pièce(s) flottante(s)</div>
+                          <div className="font-bold">⚠ {leftLeafLayout.floatingIndices.length} pièce(s) flottante(s) par vantail</div>
                           <p className="text-[11px]">Ces îlots internes ne sont pas reliés à la tôle (calque ZONES_FRAGILES_ILOTS).</p>
                           <label className="flex cursor-pointer items-center gap-2 pt-1 font-medium">
                             <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-600" />
@@ -2395,8 +2807,8 @@ function App() {
                   <div className="grid grid-cols-2 gap-2 font-mono">
                     <Stat k="Poids brut" v={`${stats.grossWeight.toFixed(1)} kg`} />
                     <Stat k="Poids net" v={`${stats.netWeight.toFixed(1)} kg`} hi />
-                    <Stat k="Longueur coupe" v={`${layout.cutLengthMeters.toFixed(2)} m`} />
-                    <Stat k="Ajourage" v={`${((layout.cutoutAreaM2 / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
+                    <Stat k="Longueur coupe" v={`${totalCutLengthMeters.toFixed(2)} m`} />
+                    <Stat k="Ajourage" v={`${(((stats.grossArea - stats.netArea) / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
                   </div>
 
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
@@ -2426,7 +2838,7 @@ function App() {
                         <span className="font-semibold text-slate-900">{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
                       </div>
                       <div className="mt-1 flex justify-between text-[11px] text-slate-600">
-                        <span>Découpe ({layout.cutLengthMeters.toFixed(2)} m) :</span>
+                        <span>Découpe ({totalCutLengthMeters.toFixed(2)} m) :</span>
                         <span className="font-semibold text-slate-900">{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
                       </div>
                       <div className="mt-2 flex items-center justify-between border-t border-orange-200 pt-2 text-sm font-black text-orange-600">
@@ -2515,7 +2927,7 @@ function App() {
             </div>
           </div>
 
-          {/* Canvas SVG principal (supporte le dessin direct ET la visualisation 1:1) */}
+          {/* Canvas SVG principal (1 vantail ou 2 battants symétriques + dessin direct) */}
           <div
             style={
               lightBackdrop
@@ -2532,9 +2944,13 @@ function App() {
             }`}
           >
             <Preview
-              layout={layout}
-              w={w}
-              h={h}
+              layout={leftLeafLayout}
+              w={leafW}
+              h={leafH}
+              totalPortalW={w}
+              isDoubleLeaf={isDoubleLeaf}
+              centerGapMm={centerGapMm}
+              rightLeafCuts={rightLeafCuts}
               margin={margin}
               zoom={previewZoom}
               onZoomChange={setPreviewZoom}
@@ -2569,7 +2985,7 @@ function App() {
                 <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
                   <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
                   <p className="mt-1 text-xs text-slate-600">
-                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong> pour tracer directement sur la tôle.
+                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong>, importez un <strong className="text-slate-900">DXF / SVG</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong>.
                   </p>
                 </div>
               </div>
@@ -2578,7 +2994,7 @@ function App() {
             {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && (
               <div className="pointer-events-none absolute inset-x-4 top-6 text-center">
                 <span className="inline-block rounded-full border border-orange-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
-                  Tracez directement sur la tôle ci-dessous (Clic droit ou molette pour naviguer)
+                  Tracez directement sur le vantail gauche (Clic droit ou molette pour naviguer)
                 </span>
               </div>
             )}
@@ -2588,9 +3004,9 @@ function App() {
               <div className="flex flex-wrap items-center gap-3">
                 <span>Échelle <strong className="text-slate-900">1:1 (mm)</strong></span>
                 <span className="text-slate-300">•</span>
-                <span>Contours : <strong className="text-slate-900">{layout.cuts.length}</strong></span>
+                <span>Contours : <strong className="text-slate-900">{totalContourCount}</strong></span>
                 <span className="text-slate-300">•</span>
-                <span>Coupe : <strong className="text-slate-900">{layout.cutLengthMeters.toFixed(2)} m</strong></span>
+                <span>Coupe : <strong className="text-slate-900">{totalCutLengthMeters.toFixed(2)} m</strong></span>
                 <span className="text-slate-300">•</span>
                 <span>Devis : <strong className="text-orange-600">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
               </div>
@@ -2636,6 +3052,10 @@ function Preview({
   layout,
   w,
   h,
+  totalPortalW,
+  isDoubleLeaf,
+  centerGapMm,
+  rightLeafCuts,
   margin,
   zoom,
   onZoomChange,
@@ -2649,6 +3069,10 @@ function Preview({
   layout: ReturnType<typeof computeLayout>;
   w: number;
   h: number;
+  totalPortalW: number;
+  isDoubleLeaf: boolean;
+  centerGapMm: number;
+  rightLeafCuts: Poly[];
   margin: number;
   zoom: number;
   onZoomChange: (z: number) => void;
@@ -2663,12 +3087,15 @@ function Preview({
   const [panning, setPanning] = useState(false);
   const lastPtRef = useRef<Pt | null>(null);
 
-  const s = Math.max(w, layout.totalH);
-  const pad = s * 0.12, fs = s * 0.022, sw = s * 0.0015;
+  const displayW = isDoubleLeaf ? w * 2 + centerGapMm : w;
+  const rightOffset = w + centerGapMm;
+
+  const s = Math.max(displayW, layout.totalH);
+  const pad = s * 0.12, fs = s * 0.021, sw = s * 0.0014;
   const H = layout.totalH;
-  const vw = (w + pad * 2) / zoom;
+  const vw = (displayW + pad * 2) / zoom;
   const vh = (H + pad * 2) / zoom;
-  const vx = -pad + (w + pad * 2 - vw) / 2 + pan[0];
+  const vx = -pad + (displayW + pad * 2 - vw) / 2 + pan[0];
   const vy = -pad + (H + pad * 2 - vh) / 2 + pan[1];
   const fragileSet = new Set(layout.floatingIndices);
 
@@ -2782,6 +3209,7 @@ function Preview({
         </marker>
       </defs>
 
+      {/* --- VANTAIL GAUCHE (OU VANTAIL UNIQUE) --- */}
       <path
         d={polyToPath(layout.outer) + layout.cuts.map(polyToPath).join("")}
         fillRule="evenodd"
@@ -2813,7 +3241,43 @@ function Preview({
         />
       )}
 
-      {/* --- CALQUE INTERACTIF DE DESSIN DIRECT SUR LA TÔLE --- */}
+      {/* --- VANTAIL DROIT EN SYMÉTRIE MIROIR (MODE PORTAIL 2 BATTANTS) --- */}
+      {isDoubleLeaf && (
+        <g transform={`translate(${rightOffset}, 0)`}>
+          <path
+            d={polyToPath(layout.outer) + rightLeafCuts.map(polyToPath).join("")}
+            fillRule="evenodd"
+            fill="url(#metalGrad)"
+            filter="url(#plateShadow)"
+          />
+          <path d={polyToPath(layout.outer)} fill="none" stroke={pal.edge} strokeWidth={sw * 1.4} />
+          {rightLeafCuts.map((c, idx) => {
+            const isFragile = highlightFragile && fragileSet.has(idx);
+            return (
+              <path
+                key={`r-${idx}`}
+                d={polyToPath(c)}
+                fill={isFragile ? "rgba(239,68,68,0.28)" : "none"}
+                stroke={isFragile ? "#ef4444" : pal.edge}
+                strokeOpacity={isFragile ? 1 : 0.85}
+                strokeWidth={isFragile ? sw * 1.8 : sw * 1.1}
+              />
+            );
+          })}
+          {margin > 0 && (
+            <path
+              d={polyToPath(layout.inner)}
+              fill="none"
+              stroke={dimColor}
+              strokeOpacity="0.65"
+              strokeWidth={sw}
+              strokeDasharray={`${s * 0.01} ${s * 0.006}`}
+            />
+          )}
+        </g>
+      )}
+
+      {/* --- CALQUE INTERACTIF DE DESSIN DIRECT SUR LE VANTAIL GAUCHE --- */}
       {directDraw && (
         <g transform={`translate(${margin}, ${margin})`} className="pointer-events-none">
           {directDraw.showGuides && (
@@ -2927,14 +3391,31 @@ function Preview({
         </g>
       )}
 
+      {/* --- COTES TECHNIQUES --- */}
       <g fill={dimColor} stroke={dimColor} className="font-mono" fontSize={fs} strokeWidth={sw}>
-        <line x1={0} y1={H + pad * 0.45} x2={w} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
-        <line x1={0} y1={H} x2={0} y2={H + pad * 0.55} strokeDasharray="4 4" />
-        <line x1={w} y1={H} x2={w} y2={H + pad * 0.55} strokeDasharray="4 4" />
-        <text x={w / 2} y={H + pad * 0.38} textAnchor="middle" stroke="none">{w} mm</text>
+        {isDoubleLeaf ? (
+          <>
+            <line x1={0} y1={-fs * 0.7} x2={w} y2={-fs * 0.7} markerStart="url(#ar)" markerEnd="url(#ar)" />
+            <text x={w / 2} y={-fs * 1.1} textAnchor="middle" stroke="none" fontSize={fs * 0.8}>Vantail G ({w} mm)</text>
+            <line x1={rightOffset} y1={-fs * 0.7} x2={displayW} y2={-fs * 0.7} markerStart="url(#ar)" markerEnd="url(#ar)" />
+            <text x={rightOffset + w / 2} y={-fs * 1.1} textAnchor="middle" stroke="none" fontSize={fs * 0.8}>Vantail D ({w} mm)</text>
+            <line x1={0} y1={H + pad * 0.45} x2={displayW} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
+            <line x1={0} y1={H} x2={0} y2={H + pad * 0.55} strokeDasharray="4 4" />
+            <line x1={displayW} y1={H} x2={displayW} y2={H + pad * 0.55} strokeDasharray="4 4" />
+            <text x={displayW / 2} y={H + pad * 0.38} textAnchor="middle" stroke="none">
+              Total : {totalPortalW} mm (jeu {centerGapMm} mm)
+            </text>
+          </>
+        ) : (
+          <>
+            <line x1={0} y1={H + pad * 0.45} x2={w} y2={H + pad * 0.45} markerStart="url(#ar)" markerEnd="url(#ar)" />
+            <line x1={0} y1={H} x2={0} y2={H + pad * 0.55} strokeDasharray="4 4" />
+            <line x1={w} y1={H} x2={w} y2={H + pad * 0.55} strokeDasharray="4 4" />
+            <text x={w / 2} y={H + pad * 0.38} textAnchor="middle" stroke="none">{w} mm</text>
+          </>
+        )}
         <line x1={-pad * 0.45} y1={layout.rise} x2={-pad * 0.45} y2={layout.rise + h} markerStart="url(#ar)" markerEnd="url(#ar)" />
         <text x={-pad * 0.55} y={layout.rise + h / 2} textAnchor="middle" stroke="none" transform={`rotate(-90 ${-pad * 0.55} ${layout.rise + h / 2})`}>{h} mm</text>
-        {margin > 0 && <text x={w - margin} y={layout.inner[1]![1] - fs * 0.4} textAnchor="end" stroke="none" fontSize={fs * 0.75}>cadre {margin} mm</text>}
       </g>
     </svg>
   );
