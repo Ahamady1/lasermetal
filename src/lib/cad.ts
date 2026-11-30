@@ -1,7 +1,22 @@
 export type Pt = [number, number];
 export type Poly = Pt[];
 
-export type Preset = { id: string; group: string; label: string; w: number; h: number; stair?: boolean };
+export type BridgeSegment = {
+  id: string;
+  p1: Pt;
+  p2: Pt;
+  widthMm: number;
+};
+
+export type Preset = {
+  id: string;
+  group: string;
+  label: string;
+  w: number;
+  h: number;
+  stair?: boolean;
+  doubleLeaf?: boolean;
+};
 
 export const PRESETS: Preset[] = [
   { id: "t1", group: "Formats de tôle", label: "Tôle standard 1000 × 2000", w: 1000, h: 2000 },
@@ -10,6 +25,7 @@ export const PRESETS: Preset[] = [
   { id: "p1", group: "Portes & portails", label: "Porte simple 900 × 2100", w: 900, h: 2100 },
   { id: "p2", group: "Portes & portails", label: "Portail 1 battant 1500 × 2200", w: 1500, h: 2200 },
   { id: "p3", group: "Portes & portails", label: "Portail 2 battants (1 vantail) 1800 × 2200", w: 1800, h: 2200 },
+  { id: "p4", group: "Portes & portails", label: "Grand Portail 2 battants symétriques 3600 × 2200", w: 3600, h: 2200, doubleLeaf: true },
   { id: "f1", group: "Fenêtres & grilles", label: "Fenêtre 1200 × 1200", w: 1200, h: 1200 },
   { id: "f2", group: "Fenêtres & grilles", label: "Imposte / Soupirail 1000 × 500", w: 1000, h: 500 },
   { id: "g1", group: "Garde-corps & balcons", label: "Garde-corps / Escalier 1200 × 1000", w: 1200, h: 1000, stair: true },
@@ -36,7 +52,23 @@ export function polyPerimeter(pts: Poly): number {
   return len;
 }
 
-/** Test point dans polygone (Ray-Casting) pour détecter les îlots flottants. */
+/** Convertit un segment de pont en rectangle fermé prêt pour le DXF/SVG. */
+export function bridgeToRectPoly(b: BridgeSegment): Poly {
+  const dx = b.p2[0] - b.p1[0];
+  const dy = b.p2[1] - b.p1[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 0.5) return [];
+  const half = Math.max(1, b.widthMm / 2);
+  const nx = (-dy / len) * half;
+  const ny = (dx / len) * half;
+  return [
+    [b.p1[0] + nx, b.p1[1] + ny],
+    [b.p2[0] + nx, b.p2[1] + ny],
+    [b.p2[0] - nx, b.p2[1] - ny],
+    [b.p1[0] - nx, b.p1[1] - ny],
+  ];
+}
+
 function pointInPoly(pt: Pt, poly: Poly): boolean {
   let inside = false;
   const [x, y] = pt;
@@ -48,14 +80,30 @@ function pointInPoly(pt: Pt, poly: Poly): boolean {
   return inside;
 }
 
+function distToSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  if (l2 === 0) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
 export type LayoutOpts = {
-  w: number; h: number; margin: number; mode: "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
+  w: number;
+  h: number;
+  margin: number;
+  mode: "stretch" | "fit" | "tile";
+  tileW: number;
+  angleDeg: number;
+  bridges?: BridgeSegment[];
 };
 
 export type Layout = {
   outer: Poly;
   inner: Poly;
   cuts: Poly[];
+  bridgePolys: Poly[];
   floatingIndices: number[];
   scale: number;
   cols: number;
@@ -109,6 +157,17 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     }
   }
 
+  const bridgePolys: Poly[] = (o.bridges ?? [])
+    .map((b) => {
+      const rect = bridgeToRectPoly({
+        ...b,
+        p1: [b.p1[0] + o.margin, b.p1[1] + o.margin],
+        p2: [b.p2[0] + o.margin, b.p2[1] + o.margin],
+      });
+      return rect.map(shear);
+    })
+    .filter((p) => p.length >= 3);
+
   const rect = (x0: number, y0: number, x1: number, y1: number): Poly =>
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => shear(p as Pt));
 
@@ -125,13 +184,23 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
   const floatingIndices: number[] = [];
   if (cuts.length <= 450) {
     const areas = cuts.map(polyArea);
+    const activeBridges = (o.bridges ?? []).map((b) => ({
+      p1: shear([b.p1[0] + o.margin, b.p1[1] + o.margin]),
+      p2: shear([b.p2[0] + o.margin, b.p2[1] + o.margin]),
+      w: b.widthMm,
+    }));
+
     for (let i = 0; i < cuts.length; i++) {
-      const sample = cuts[i]![0];
+      const poly = cuts[i]!;
+      const sample = poly[0];
       if (!sample) continue;
       for (let j = 0; j < cuts.length; j++) {
         if (i !== j && areas[j]! > areas[i]! * 1.15) {
           if (pointInPoly(sample, cuts[j]!)) {
-            floatingIndices.push(i);
+            const secured = activeBridges.some((br) =>
+              poly.some((pt) => distToSegment(pt, br.p1, br.p2) <= br.w + 8),
+            );
+            if (!secured) floatingIndices.push(i);
             break;
           }
         }
@@ -143,6 +212,7 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     outer,
     inner,
     cuts,
+    bridgePolys,
     floatingIndices,
     scale: scaleX,
     cols,
@@ -222,7 +292,6 @@ export function tracedataToPolys(td: any): Poly[] {
   return out;
 }
 
-/** Générateur de texte pochoir avec ponts automatiques pour enseignes / portails. */
 export function generateStencilTextPolys(text: string, stencilBridge = true): { polys: Poly[]; w: number; h: number } {
   const clean = text.trim() || "AHT DESIGN";
   const c = document.createElement("canvas");
@@ -354,13 +423,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "balcon_etoiles_fracturees") {
     const w = 1000, h = 450;
-    const hubs: Pt[] = [
-      [135, 225],
-      [318, 225],
-      [500, 225],
-      [682, 225],
-      [865, 225],
-    ];
+    const hubs: Pt[] = [[135, 225], [318, 225], [500, 225], [682, 225], [865, 225]];
     hubs.forEach(([hx, hy], idx) => {
       const sides = idx % 2 === 0 ? 7 : 8;
       const rCore = idx % 2 === 0 ? 28 : 34;
@@ -384,7 +447,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
           [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
           [hx + Math.cos(a1) * (rCore + 14), hy + Math.sin(a1) * (rCore + 14)],
         ]);
-
         const am = (a0 + a1) / 2;
         polys.push([
           [hx + Math.cos(a0) * (rMid + 14), hy + Math.sin(a0) * (rMid + 14)],
@@ -400,7 +462,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         ]);
       }
     });
-
     for (let i = 0; i < hubs.length - 1; i++) {
       const mx = (hubs[i]![0] + hubs[i + 1]![0]) / 2;
       polys.push([[mx - 42, 28], [mx + 42, 28], [mx, 95]]);
@@ -411,8 +472,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "rosette") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    const rings = [140, 260, 385];
-    rings.forEach((r, idx) => {
+    [140, 260, 385].forEach((r, idx) => {
       const petals = (idx + 1) * 8;
       for (let i = 0; i < petals; i++) {
         const a0 = (i / petals) * Math.PI * 2;
@@ -458,13 +518,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     const w = 1000, h = 1000;
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
-        const cx = 120 + c * 190;
-        const cy = 120 + r * 190;
+        const cx = 120 + c * 190, cy = 120 + r * 190;
         const star: Poly = [];
         for (let k = 0; k < 16; k++) {
           const a = (k / 16) * Math.PI * 2;
-          const rad = k % 2 === 0 ? 74 : 34;
-          star.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+          star.push([cx + Math.cos(a) * (k % 2 === 0 ? 74 : 34), cy + Math.sin(a) * (k % 2 === 0 ? 74 : 34)]);
         }
         polys.push(star);
         if (r < 4 && c < 4) {
@@ -484,12 +542,10 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
       const rx = cx + i * 75;
       polys.push([[rx - 22, 830], [rx, 765], [rx + 22, 830], [rx, 865]]);
     }
-    const leaves = 26;
-    for (let i = 0; i < leaves; i++) {
-      const a = Math.PI * 1.12 + (i / (leaves - 1)) * Math.PI * 0.76;
+    for (let i = 0; i < 26; i++) {
+      const a = Math.PI * 1.12 + (i / 25) * Math.PI * 0.76;
       const dist = i % 2 === 0 ? 340 : 255;
-      const lx = cx + Math.cos(a) * dist;
-      const ly = cy + 40 + Math.sin(a) * dist;
+      const lx = cx + Math.cos(a) * dist, ly = cy + 40 + Math.sin(a) * dist;
       const tilt = a + Math.PI / 2;
       const cos = Math.cos(tilt), sin = Math.sin(tilt);
       const leafLocal: Pt[] = [[0, -36], [22, 0], [0, 36], [-22, 0]];
@@ -501,16 +557,13 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
   if (type === "palmier") {
     const w = 900, h = 2100, cx = 450, crownY = 620;
     for (let row = 0; row < 8; row++) {
-      const y = 780 + row * 150;
-      const trunkHalf = 35 + row * 4;
+      const y = 780 + row * 150, trunkHalf = 35 + row * 4;
       polys.push([[90, y], [cx - trunkHalf, y - 20], [cx - trunkHalf, y + 85], [90, y + 105]]);
       polys.push([[cx + trunkHalf, y - 20], [810, y], [810, y + 105], [cx + trunkHalf, y + 85]]);
     }
-    const fronds = 13;
-    for (let i = 0; i < fronds; i++) {
-      const a = -Math.PI * 0.92 + (i / (fronds - 1)) * Math.PI * 0.84;
-      const rIn = 65, rOut = 370;
-      const da = 0.08;
+    for (let i = 0; i < 13; i++) {
+      const a = -Math.PI * 0.92 + (i / 12) * Math.PI * 0.84;
+      const rIn = 65, rOut = 370, da = 0.08;
       polys.push([
         [cx + Math.cos(a - da * 0.5) * rIn, crownY + Math.sin(a - da * 0.5) * rIn],
         [cx + Math.cos(a - da) * (rOut * 0.7), crownY + Math.sin(a - da) * (rOut * 0.7)],
@@ -550,16 +603,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "art_deco") {
     const w = 900, h = 2100;
-    const rows = 5, cols = 2;
-    const cellW = 390, cellH = 380;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cx = 60 + c * cellW + cellW / 2;
-        const cy = 100 + (r + 1) * cellH;
-        const arcs = 4;
-        for (let aIdx = 0; aIdx < arcs; aIdx++) {
-          const rIn = 45 + aIdx * 72;
-          const rOut = rIn + 46;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 2; c++) {
+        const cx = 60 + c * 390 + 195, cy = 100 + (r + 1) * 380;
+        for (let aIdx = 0; aIdx < 4; aIdx++) {
+          const rIn = 45 + aIdx * 72, rOut = rIn + 46;
           const fan: Poly = [];
           for (let i = 0; i <= 18; i++) {
             const ang = Math.PI - (i / 18) * Math.PI;
@@ -578,15 +626,12 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "vagues") {
     const w = 1200, h = 1000;
-    const bands = 7;
-    for (let b = 0; b < bands; b++) {
+    for (let b = 0; b < 7; b++) {
       const baseY = 110 + b * 128;
-      const topPts: Poly = [];
-      const botPts: Poly = [];
-      const steps = 36;
-      for (let i = 0; i <= steps; i++) {
-        const x = 60 + (i / steps) * (w - 120);
-        const wave = Math.sin((i / steps) * Math.PI * 3 + b * 0.6) * 38;
+      const topPts: Poly = [], botPts: Poly = [];
+      for (let i = 0; i <= 36; i++) {
+        const x = 60 + (i / 36) * (w - 120);
+        const wave = Math.sin((i / 36) * Math.PI * 3 + b * 0.6) * 38;
         topPts.push([x, baseY + wave - 34]);
         botPts.unshift([x, baseY + wave + 34]);
       }
@@ -597,11 +642,10 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "nid_abeille") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    const stepX = 115, stepY = 100;
     for (let row = -4; row <= 4; row++) {
       for (let col = -4; col <= 4; col++) {
-        const hx = cx + col * stepX + (Math.abs(row) % 2 === 1 ? stepX / 2 : 0);
-        const hy = cy + row * stepY;
+        const hx = cx + col * 115 + (Math.abs(row) % 2 === 1 ? 57.5 : 0);
+        const hy = cy + row * 100;
         const dist = Math.hypot(hx - cx, hy - cy);
         if (dist > 430) continue;
         const rad = Math.max(18, 48 - dist * 0.065);
@@ -633,8 +677,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     });
     for (let col = 0; col < 5; col++) {
       for (let row = 0; row < 12; row++) {
-        const dx = 110 + col * 170;
-        const dy = 135 + row * 166;
+        const dx = 110 + col * 170, dy = 135 + row * 166;
         if (Math.hypot(dx - cx, dy - cy) < 355) continue;
         polys.push([[dx, dy - 56], [dx + 60, dy], [dx, dy + 56], [dx - 60, dy]]);
       }
@@ -676,12 +719,8 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     }
     for (let row = 0; row < 9; row++) {
       const y = 540 + row * 165;
-      for (const x of [170, 450, 730]) {
-        polys.push([[x, y - 62], [x + 85, y], [x, y + 62], [x - 85, y]]);
-      }
-      for (const x of [310, 590]) {
-        polys.push([[x - 38, y - 55], [x + 38, y - 55], [x, y], [x + 38, y + 55], [x - 38, y + 55], [x, y]]);
-      }
+      for (const x of [170, 450, 730]) polys.push([[x, y - 62], [x + 85, y], [x, y + 62], [x - 85, y]]);
+      for (const x of [310, 590]) polys.push([[x - 38, y - 55], [x + 38, y - 55], [x, y], [x + 38, y + 55], [x - 38, y + 55], [x, y]]);
     }
     return { polys, w, h };
   }
@@ -699,36 +738,21 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         [cx + Math.cos(a1) * 230, sy + Math.sin(a1) * 230],
       ]);
     }
-    for (let i = -3; i <= 3; i++) {
-      const lx = cx + i * 105, ly = 560 + Math.abs(i) * 24;
-      polys.push([[lx - 38, ly], [lx, ly - 52], [lx + 38, ly], [lx, ly + 42]]);
-    }
-    for (let i = -2; i <= 2; i++) {
-      const lx = cx + i * 115, ly = 685 + Math.abs(i) * 18;
-      polys.push([[lx - 34, ly], [lx, ly - 44], [lx + 34, ly], [lx, ly + 36]]);
-    }
     for (let row = 0; row < 6; row++) {
-      const y = 830 + row * 175;
-      const trunkW = 115 + (row === 0 || row === 5 ? 45 : 0);
+      const y = 830 + row * 175, trunkW = 115 + (row === 0 || row === 5 ? 45 : 0);
       polys.push([[80, y], [cx - trunkW, y - 25], [cx - trunkW, y + 115], [80, y + 135]]);
       polys.push([[cx + trunkW, y - 25], [820, y], [820, y + 135], [cx + trunkW, y + 115]]);
-    }
-    for (let i = -2; i <= 2; i++) {
-      const rx = cx + i * 120;
-      polys.push([[rx - 36, 1960], [rx, 1885], [rx + 36, 1960]]);
     }
     return { polys, w, h };
   }
 
   if (type === "dune_cinetique") {
-    const w = 900, h = 2100;
-    const cols = 7, colStep = (w - 140) / cols;
+    const w = 900, h = 2100, cols = 7, colStep = (w - 140) / cols;
     for (let c = 0; c < cols; c++) {
       const baseX = 70 + c * colStep + colStep / 2;
       const leftPts: Poly = [], rightPts: Poly = [];
-      const steps = 42;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps, y = 80 + t * (h - 160);
+      for (let i = 0; i <= 42; i++) {
+        const t = i / 42, y = 80 + t * (h - 160);
         const wave = Math.sin(t * Math.PI * 4 + c * 0.75) * 34;
         const halfThick = 14 + Math.sin(t * Math.PI * 2 + c) * 10;
         leftPts.push([baseX + wave - halfThick, y]);
@@ -756,8 +780,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     const compass: Poly = [];
     for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2;
-      const r = k % 4 === 0 ? 85 : k % 2 === 0 ? 62 : 24;
-      compass.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      compass.push([cx + Math.cos(a) * (k % 4 === 0 ? 85 : k % 2 === 0 ? 62 : 24), cy + Math.sin(a) * (k % 4 === 0 ? 85 : k % 2 === 0 ? 62 : 24)]);
     }
     polys.push(compass);
     return { polys, w, h };
@@ -791,10 +814,8 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     const w = 1000, h = 1000, cx = 500, cy = 500;
     for (let i = -4; i <= 4; i++) {
       const x = cx + i * 38;
-      const halfH = Math.sqrt(Math.max(0, 210 * 210 - (i * 38) * (i * 38)));
-      if (halfH > 35) {
-        polys.push([[x - 10, cy - halfH], [x + 10, cy - halfH], [x + 10, cy + halfH], [x - 10, cy + halfH]]);
-      }
+      const halfH = Math.sqrt(Math.max(0, 210 * 210 - (i * 38) ** 2));
+      if (halfH > 35) polys.push([[x - 10, cy - halfH], [x + 10, cy - halfH], [x + 10, cy + halfH], [x - 10, cy + halfH]]);
     }
     for (const r of [265, 335, 405]) {
       for (const side of [-1, 1]) {
@@ -840,8 +861,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "bambou_zen") {
     const w = 1000, h = 1000;
-    const stalks = [140, 310, 500, 690, 860];
-    stalks.forEach((sx, idx) => {
+    [140, 310, 500, 690, 860].forEach((sx, idx) => {
       const tilt = (idx % 2 === 0 ? 1 : -1) * 18;
       for (let s = 0; s < 4; s++) {
         const y0 = 65 + s * 225, y1 = y0 + 195;
@@ -856,12 +876,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "vortex_fibonacci") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    const rings = 6, sectors = 16;
-    for (let rIdx = 0; rIdx < rings; rIdx++) {
+    for (let rIdx = 0; rIdx < 6; rIdx++) {
       const r0 = 75 + rIdx * 62, r1 = r0 + 44, twist = rIdx * 0.22;
-      for (let s = 0; s < sectors; s++) {
-        const a0 = twist + (s / sectors) * Math.PI * 2 + 0.03;
-        const a1 = twist + ((s + 1) / sectors) * Math.PI * 2 - 0.03;
+      for (let s = 0; s < 16; s++) {
+        const a0 = twist + (s / 16) * Math.PI * 2 + 0.03;
+        const a1 = twist + ((s + 1) / 16) * Math.PI * 2 - 0.03;
         const aNext = a1 + 0.18;
         polys.push([
           [cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0],
@@ -894,10 +913,8 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     });
     for (let col = 0; col < 9; col++) {
       for (let row = 0; row < 22; row++) {
-        const dx = 85 + col * 91;
-        const dy = 85 + row * 92;
-        const nearMedallion = centersY.some((cy, idx) => Math.hypot(dx - cx, dy - cy) < (idx === 1 ? 305 : 265));
-        if (nearMedallion) continue;
+        const dx = 85 + col * 91, dy = 85 + row * 92;
+        if (centersY.some((cy, idx) => Math.hypot(dx - cx, dy - cy) < (idx === 1 ? 305 : 265))) continue;
         polys.push([[dx, dy - 32], [dx + 32, dy], [dx, dy + 32], [dx - 32, dy]]);
       }
     }
@@ -906,13 +923,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "cordoue_12_pointes") {
     const w = 1000, h = 1000;
-    const centers: Pt[] = [[280, 280], [720, 280], [500, 500], [280, 720], [720, 720]];
-    for (const [cx, cy] of centers) {
+    for (const [cx, cy] of [[280, 280], [720, 280], [500, 500], [280, 720], [720, 720]] as Pt[]) {
       const star12: Poly = [];
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
-        const r = k % 2 === 0 ? 88 : 42;
-        star12.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+        star12.push([cx + Math.cos(a) * (k % 2 === 0 ? 88 : 42), cy + Math.sin(a) * (k % 2 === 0 ? 88 : 42)]);
       }
       polys.push(star12);
       for (let i = 0; i < 12; i++) {
@@ -923,20 +938,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         polys.push(local.map(([lx, ly]) => [px + lx * cos - ly * sin, py + lx * sin + ly * cos]));
       }
     }
-    const joints: Pt[] = [[500, 140], [140, 500], [860, 500], [500, 860]];
-    for (const [jx, jy] of joints) {
-      polys.push([
-        [jx - 16, jy - 54], [jx + 16, jy - 54], [jx + 16, jy - 16], [jx + 54, jy - 16],
-        [jx + 54, jy + 16], [jx + 16, jy + 16], [jx + 16, jy + 54], [jx - 16, jy + 54],
-        [jx - 16, jy + 16], [jx - 54, jy + 16], [jx - 54, jy - 16], [jx - 16, jy - 16],
-      ]);
-    }
     return { polys, w, h };
   }
 
   if (type === "fresque_savane") {
-    const w = 1500, h = 2200;
-    const sunX = 1120, sunY = 440;
+    const w = 1500, h = 2200, sunX = 1120, sunY = 440;
     for (let i = 0; i < 16; i++) {
       const a0 = (i / 16) * Math.PI * 2 + 0.03;
       const a1 = ((i + 1) / 16) * Math.PI * 2 - 0.03;
@@ -947,49 +953,29 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         [sunX + Math.cos(a1) * 95, sunY + Math.sin(a1) * 95],
       ]);
     }
-    for (let i = 0; i < 5; i++) {
-      const bx = 220 + i * 135, by = 280 + (i % 2) * 75;
-      polys.push([[bx - 45, by], [bx, by - 26], [bx + 45, by], [bx, by - 8]]);
-    }
     for (let row = 0; row < 7; row++) {
       const y = 780 + row * 165;
       polys.push([[90, y], [290, y - 20], [290, y + 105], [90, y + 125]]);
       polys.push([[510, y - 20], [990, y - 20], [990, y + 105], [510, y + 105]]);
       polys.push([[1210, y - 20], [1410, y], [1410, y + 125], [1210, y + 105]]);
     }
-    for (let i = 0; i < 22; i++) {
-      const gx = 95 + i * 62;
-      const gh = 110 + (i % 3) * 45;
-      polys.push([[gx - 14, 2110], [gx + (i % 2 === 0 ? 12 : -12), 2110 - gh], [gx + 14, 2110]]);
-    }
     return { polys, w, h };
   }
 
   if (type === "kufi_geometrique") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
-    const rings = [110, 200, 290, 380];
-    rings.forEach((r, idx) => {
+    [110, 200, 290, 380].forEach((r, idx) => {
       const thick = 34, gap = 36;
       const quads: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
       quads.forEach(([sx, sy], qIdx) => {
         if ((idx + qIdx) % 2 === 0) {
           const x0 = cx + sx * gap, x1 = cx + sx * r;
           const y0 = cy + sy * (r - thick), y1 = cy + sy * r;
-          polys.push([
-            [Math.min(x0, x1), Math.min(y0, y1)],
-            [Math.max(x0, x1), Math.min(y0, y1)],
-            [Math.max(x0, x1), Math.max(y0, y1)],
-            [Math.min(x0, x1), Math.max(y0, y1)],
-          ]);
+          polys.push([[Math.min(x0, x1), Math.min(y0, y1)], [Math.max(x0, x1), Math.min(y0, y1)], [Math.max(x0, x1), Math.max(y0, y1)], [Math.min(x0, x1), Math.max(y0, y1)]]);
         } else {
           const x0 = cx + sx * (r - thick), x1 = cx + sx * r;
           const y0 = cy + sy * gap, y1 = cy + sy * r;
-          polys.push([
-            [Math.min(x0, x1), Math.min(y0, y1)],
-            [Math.max(x0, x1), Math.min(y0, y1)],
-            [Math.max(x0, x1), Math.max(y0, y1)],
-            [Math.min(x0, x1), Math.max(y0, y1)],
-          ]);
+          polys.push([[Math.min(x0, x1), Math.min(y0, y1)], [Math.max(x0, x1), Math.min(y0, y1)], [Math.max(x0, x1), Math.max(y0, y1)], [Math.min(x0, x1), Math.max(y0, y1)]]);
         }
       });
     });
@@ -998,8 +984,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
   }
 
   if (type === "cathedrale_ogives") {
-    const w = 900, h = 2100, cx = 450;
-    const roseY = 440;
+    const w = 900, h = 2100, cx = 450, roseY = 440;
     for (const [rIn, rOut] of [[65, 175], [200, 325]] as [number, number][]) {
       for (let i = 0; i < 16; i++) {
         const a0 = (i / 16) * Math.PI * 2 + 0.03;
@@ -1012,8 +997,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         ]);
       }
     }
-    const lancetX = [210, 450, 690];
-    for (const lx of lancetX) {
+    for (const lx of [210, 450, 690]) {
       polys.push([[lx - 72, 1060], [lx, 870], [lx + 72, 1060]]);
       polys.push([[lx - 72, 1110], [lx + 72, 1110], [lx + 72, 1520], [lx - 72, 1520]]);
       polys.push([[lx - 72, 1570], [lx + 72, 1570], [lx + 72, 1980], [lx - 72, 1980]]);
@@ -1021,14 +1005,11 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     return { polys, w, h };
   }
 
-  const w = 900, h = 2100;
-  const cols = 10, rows = 24;
-  const stepX = (w - 120) / cols;
-  const stepY = (h - 140) / rows;
+  const w = 900, h = 2100, cols = 10, rows = 24;
+  const stepX = (w - 120) / cols, stepY = (h - 140) / rows;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const cx = 60 + c * stepX + stepX / 2;
-      const cy = 70 + r * stepY + stepY / 2;
+      const cx = 60 + c * stepX + stepX / 2, cy = 70 + r * stepY + stepY / 2;
       const wave = Math.sin(c * 0.55 + r * 0.28) * Math.cos(r * 0.18 - c * 0.25);
       const rad = Math.max(10, 26 + wave * 15);
       const hex: Poly = [];
@@ -1044,6 +1025,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
 export type CustomAutoDesignId =
   | "auto_balcon_fracture"
+  | "auto_soubassement_grille"
   | "auto_royal_medaillons"
   | "auto_arche_treillis"
   | "auto_moucharabieh"
@@ -1055,6 +1037,7 @@ export type CustomAutoDesignId =
 
 export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
   { id: "auto_balcon_fracture", label: "★ Balcon Étoiles Fracturées (Toile Géométrique)", desc: "Frise étoilée entrelacée recalibrée sur toute longueur (ex: 1000 × 450 mm)" },
+  { id: "auto_soubassement_grille", label: "★ Portail Soubassement Plein & Grille Haute", desc: "Tôle pleine en partie basse (hauteur réglable) + rosace et barreaux ajourés en haut" },
   { id: "auto_royal_medaillons", label: "★ Médaillons Royaux & Dentelle Double", desc: "Rosaces multi-couronnes + liseré périmétrique et treillis diamant" },
   { id: "auto_zellige_royal", label: "★ Zellige Impérial & Étoiles Imbriquées", desc: "Pavage marocain haute précision recalibré sur W × H sans déformation" },
   { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique proportionnelle" },
@@ -1065,7 +1048,12 @@ export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc:
   { id: "auto_art_deco", label: "Éventails Art Déco & Arcs", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
 ];
 
-export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
+export function generateCustomSizedMotif(
+  type: CustomAutoDesignId,
+  targetW: number,
+  targetH: number,
+  opts?: { kickplateMm?: number },
+): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
   const w = Math.max(200, targetW);
   const h = Math.max(200, targetH);
@@ -1124,6 +1112,43 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
         const triH = Math.min(55, h * 0.16);
         polys.push([[mx - triW, 18], [mx + triW, 18], [mx, 18 + triH]]);
         polys.push([[mx - triW, h - 18], [mx + triW, h - 18], [mx, h - 18 - triH]]);
+      }
+    }
+    return { polys, w, h };
+  }
+
+  if (type === "auto_soubassement_grille") {
+    const kickH = Math.min(h * 0.72, Math.max(120, opts?.kickplateMm ?? 650));
+    const upperH = Math.max(180, h - kickH);
+    const roseY = upperH * 0.5;
+    const rMax = Math.min(w * 0.36, upperH * 0.42);
+
+    [rMax * 0.42, rMax * 0.88].forEach((r, idx) => {
+      const petals = (idx + 2) * 8;
+      const dr = rMax * 0.14;
+      for (let i = 0; i < petals; i++) {
+        const a0 = (i / petals) * Math.PI * 2 + 0.025;
+        const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.025;
+        const am = (a0 + a1) / 2;
+        polys.push([
+          [cx + Math.cos(a0) * (r - dr), roseY + Math.sin(a0) * (r - dr)],
+          [cx + Math.cos(am) * (r + dr), roseY + Math.sin(am) * (r + dr)],
+          [cx + Math.cos(a1) * (r - dr), roseY + Math.sin(a1) * (r - dr)],
+        ]);
+      }
+    });
+
+    const cols = Math.max(4, Math.round((w - 80) / 95));
+    const rows = Math.max(3, Math.round((upperH - 60) / 95));
+    const stepX = (w - 80) / cols;
+    const stepY = (upperH - 60) / rows;
+    const dSize = Math.min(stepX, stepY) * 0.34;
+    for (let col = 0; col < cols; col++) {
+      for (let row = 0; row < rows; row++) {
+        const dx = 40 + stepX * (col + 0.5);
+        const dy = 30 + stepY * (row + 0.5);
+        if (Math.hypot(dx - cx, dy - roseY) < rMax * 1.18) continue;
+        polys.push([[dx, dy - dSize], [dx + dSize, dy], [dx, dy + dSize], [dx - dSize, dy]]);
       }
     }
     return { polys, w, h };
@@ -1289,8 +1314,7 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
         const star: Poly = [];
         for (let k = 0; k < 16; k++) {
           const a = (k / 16) * Math.PI * 2;
-          const rad = k % 2 === 0 ? radOut : radIn;
-          star.push([x + Math.cos(a) * rad, y + Math.sin(a) * rad]);
+          star.push([x + Math.cos(a) * (k % 2 === 0 ? radOut : radIn), y + Math.sin(a) * (k % 2 === 0 ? radOut : radIn)]);
         }
         polys.push(star);
         if (r < rows - 1 && c < cols - 1) {
@@ -1324,13 +1348,6 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
       polys.push([[45, y], [w * 0.2, y - 12], [w * 0.2, y + rowH * 0.65], [45, y + rowH * 0.75]]);
       polys.push([[w * 0.34, y - 12], [w * 0.66, y - 12], [w * 0.66, y + rowH * 0.65], [w * 0.34, y + rowH * 0.65]]);
       polys.push([[w * 0.8, y - 12], [w - 45, y], [w - 45, y + rowH * 0.75], [w * 0.8, y + rowH * 0.65]]);
-    }
-    const blades = Math.max(8, Math.round((w - 90) / 60));
-    const bStep = (w - 90) / blades;
-    for (let i = 0; i < blades; i++) {
-      const gx = 45 + bStep * (i + 0.5);
-      const gh = Math.min(100, h * 0.14) + (i % 3) * 18;
-      polys.push([[gx - 12, h - 35], [gx + (i % 2 === 0 ? 10 : -10), h - 35 - gh], [gx + 12, h - 35]]);
     }
     return { polys, w, h };
   }
@@ -1388,7 +1405,13 @@ export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: numb
 
 const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
-export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
+export function toDXF(
+  outer: Poly,
+  cuts: Poly[],
+  totalH: number,
+  floatingIndices: number[] = [],
+  bridgePolys: Poly[] = [],
+): string {
   const L: string[] = [
     "0", "SECTION", "2", "HEADER",
     "9", "$ACADVER", "1", "AC1015",
@@ -1399,6 +1422,7 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
   ];
   const floatSet = new Set(floatingIndices);
   const add = (p: Poly, layer: string, color: number) => {
+    if (p.length < 3) return;
     L.push("0", "LWPOLYLINE", "8", layer, "62", String(color), "90", String(p.length), "70", "1");
     for (const [x, y] of p) L.push("10", f(x), "20", f(totalH - y));
   };
@@ -1407,6 +1431,7 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
     if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
     else add(c, "DECOUPE_INTERIEURE", 1);
   });
+  bridgePolys.forEach((bp) => add(bp, "PONTS_MAINTIEN", 3));
   L.push("0", "ENDSEC", "0", "EOF");
   return L.join("\n") + "\n";
 }
@@ -1414,12 +1439,19 @@ export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices
 export const polyToPath = (p: Poly) =>
   "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
 
-export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
+export function toSVG(
+  outer: Poly,
+  cuts: Poly[],
+  w: number,
+  totalH: number,
+  bridgePolys: Poly[] = [],
+): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
 <g fill="none" stroke-width="0.2">
 <path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
+${bridgePolys.length > 0 ? `<path id="ponts" stroke="#16a34a" d="${bridgePolys.map(polyToPath).join("")}"/>` : ""}
 </g>
 </svg>`;
 }
