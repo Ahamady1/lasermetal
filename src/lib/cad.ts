@@ -1,15 +1,7 @@
 export type Pt = [number, number];
 export type Poly = Pt[];
 
-export type Preset = {
-  id: string;
-  group: string;
-  label: string;
-  w: number;
-  h: number;
-  stair?: boolean;
-  doubleLeaf?: boolean;
-};
+export type Preset = { id: string; group: string; label: string; w: number; h: number; stair?: boolean };
 
 export const PRESETS: Preset[] = [
   { id: "t1", group: "Formats de tôle", label: "Tôle standard 1000 × 2000", w: 1000, h: 2000 },
@@ -18,22 +10,14 @@ export const PRESETS: Preset[] = [
   { id: "p1", group: "Portes & portails", label: "Porte simple 900 × 2100", w: 900, h: 2100 },
   { id: "p2", group: "Portes & portails", label: "Portail 1 battant 1500 × 2200", w: 1500, h: 2200 },
   { id: "p3", group: "Portes & portails", label: "Portail 2 battants (1 vantail) 1800 × 2200", w: 1800, h: 2200 },
-  { id: "p4", group: "Portes & portails", label: "Portail 2 battants complet 3600 × 2200", w: 3600, h: 2200, doubleLeaf: true },
-  { id: "p5", group: "Portes & portails", label: "Grand portail 2 battants 4000 × 2400", w: 4000, h: 2400, doubleLeaf: true },
   { id: "f1", group: "Fenêtres & grilles", label: "Fenêtre 1200 × 1200", w: 1200, h: 1200 },
   { id: "f2", group: "Fenêtres & grilles", label: "Imposte / Soupirail 1000 × 500", w: 1000, h: 500 },
   { id: "g1", group: "Garde-corps & balcons", label: "Garde-corps / Escalier 1200 × 1000", w: 1200, h: 1000, stair: true },
+  { id: "g2", group: "Garde-corps & balcons", label: "Garde-corps Terrasse 1000 × 450 (1m × 45cm)", w: 1000, h: 450 },
 ];
 
-export const THICKNESSES = [1.5, 2, 3, 4, 5, 6, 8] as const;
+export const THICKNESSES = [1.5, 2, 3, 4, 5] as const;
 export const STEEL_DENSITY = 7.85; // kg/dm³
-
-export type BridgeSegment = {
-  id: string;
-  p1: Pt;
-  p2: Pt;
-  widthMm: number;
-};
 
 export function polyArea(pts: Poly): number {
   let area = 0;
@@ -64,56 +48,14 @@ function pointInPoly(pt: Pt, poly: Poly): boolean {
   return inside;
 }
 
-function distPtToSegment(p: Pt, a: Pt, b: Pt): number {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-6) return Math.hypot(p[0] - a[0], p[1] - a[1]);
-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
-}
-
-function polyTouchesBridge(poly: Poly, bridge: BridgeSegment): boolean {
-  const half = bridge.widthMm * 0.75 + 2;
-  for (const pt of poly) {
-    if (distPtToSegment(pt, bridge.p1, bridge.p2) <= half) return true;
-  }
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
-    const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (distPtToSegment(mid, bridge.p1, bridge.p2) <= half) return true;
-  }
-  return false;
-}
-
-export function bridgeToRectPoly(b: BridgeSegment): Poly {
-  const dx = b.p2[0] - b.p1[0];
-  const dy = b.p2[1] - b.p1[1];
-  const len = Math.max(0.1, Math.hypot(dx, dy));
-  const nx = (-dy / len) * (b.widthMm / 2);
-  const ny = (dx / len) * (b.widthMm / 2);
-  return [
-    [b.p1[0] + nx, b.p1[1] + ny],
-    [b.p2[0] + nx, b.p2[1] + ny],
-    [b.p2[0] - nx, b.p2[1] - ny],
-    [b.p1[0] - nx, b.p1[1] - ny],
-  ];
-}
-
 export type LayoutOpts = {
-  w: number;
-  h: number;
-  margin: number;
-  mode: "stretch" | "fit" | "tile";
-  tileW: number;
-  angleDeg: number;
-  bridges?: BridgeSegment[];
+  w: number; h: number; margin: number; mode: "stretch" | "fit" | "tile"; tileW: number; angleDeg: number;
 };
 
 export type Layout = {
   outer: Poly;
   inner: Poly;
   cuts: Poly[];
-  bridgePolys: Poly[];
   floatingIndices: number[];
   scale: number;
   cols: number;
@@ -167,15 +109,6 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     }
   }
 
-  const bridges = o.bridges ?? [];
-  const bridgePolys = bridges.map((b) =>
-    bridgeToRectPoly({
-      ...b,
-      p1: [b.p1[0] + o.margin, b.p1[1] + o.margin],
-      p2: [b.p2[0] + o.margin, b.p2[1] + o.margin],
-    }).map(shear),
-  );
-
   const rect = (x0: number, y0: number, x1: number, y1: number): Poly =>
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => shear(p as Pt));
 
@@ -188,34 +121,17 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     totalCutMm += polyPerimeter(c);
     totalCutAreaMm2 += polyArea(c);
   }
-  for (const bp of bridgePolys) {
-    totalCutMm += polyPerimeter(bp) * 0.5;
-    totalCutAreaMm2 = Math.max(0, totalCutAreaMm2 - polyArea(bp));
-  }
-
-  const shiftedBridges = bridges.map((b) => ({
-    ...b,
-    p1: [b.p1[0] + o.margin, b.p1[1] + o.margin] as Pt,
-    p2: [b.p2[0] + o.margin, b.p2[1] + o.margin] as Pt,
-  }));
 
   const floatingIndices: number[] = [];
-  if (cuts.length <= 500) {
+  if (cuts.length <= 450) {
     const areas = cuts.map(polyArea);
     for (let i = 0; i < cuts.length; i++) {
       const sample = cuts[i]![0];
       if (!sample) continue;
-      // Si un pont de maintien relie cet îlot ou son contour parent, il n'est plus flottant
-      const supportedByBridge = shiftedBridges.some((br) => polyTouchesBridge(cuts[i]!, br));
-      if (supportedByBridge) continue;
-
       for (let j = 0; j < cuts.length; j++) {
         if (i !== j && areas[j]! > areas[i]! * 1.15) {
           if (pointInPoly(sample, cuts[j]!)) {
-            const outerBridged = shiftedBridges.some((br) => polyTouchesBridge(cuts[j]!, br));
-            if (!outerBridged) {
-              floatingIndices.push(i);
-            }
+            floatingIndices.push(i);
             break;
           }
         }
@@ -227,7 +143,6 @@ export function computeLayout(polys: Poly[], srcW: number, srcH: number, o: Layo
     outer,
     inner,
     cuts,
-    bridgePolys,
     floatingIndices,
     scale: scaleX,
     cols,
@@ -307,6 +222,7 @@ export function tracedataToPolys(td: any): Poly[] {
   return out;
 }
 
+/** Générateur de texte pochoir avec ponts automatiques pour enseignes / portails. */
 export function generateStencilTextPolys(text: string, stencilBridge = true): { polys: Poly[]; w: number; h: number } {
   const clean = text.trim() || "AHT DESIGN";
   const c = document.createElement("canvas");
@@ -397,7 +313,8 @@ export type LibraryMotifId =
   | "fresque_savane"
   | "kufi_geometrique"
   | "cathedrale_ogives"
-  | "parametrique_3d";
+  | "parametrique_3d"
+  | "balcon_etoiles_fracturees";
 
 export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: string; desc: string }[] = [
   { id: "grand_portail_royal", label: "★ Grand Portail Royal — Triple Rosace", category: "Haute Complexité / Prestige", desc: "3 médaillons rayonnants + dentelle géométrique haute densité" },
@@ -423,6 +340,7 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
   { id: "arbre_vie", label: "Arbre de Vie Circulaire", category: "Médaillons & Rosaces", desc: "Branches et racines reliées au cadre" },
   { id: "rosette", label: "Rosace Solaire 3 Couronnes", category: "Médaillons & Rosaces", desc: "Étoile rayonnante symétrique" },
 
+  { id: "balcon_etoiles_fracturees", label: "★ Balcon Étoiles Fracturées (1000 × 450)", category: "Grilles & Garde-corps", desc: "Frise garde-corps 45cm × 1m à rosaces étoilées et toile géométrique" },
   { id: "zellige_labyrinthe", label: "Labyrinthe Zellige & Croix Berbères", category: "Grilles & Garde-corps", desc: "Pavage géométrique haute densité" },
   { id: "bambou_zen", label: "Bambou Zen & Tiges Entrecroisées", category: "Grilles & Garde-corps", desc: "Cannes segmentées et feuillage léger" },
   { id: "vortex_fibonacci", label: "Vortex Géométrique / Spirale", category: "Grilles & Garde-corps", desc: "Tourbillon de facettes triangulaires" },
@@ -433,6 +351,63 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
 
 export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
+
+  if (type === "balcon_etoiles_fracturees") {
+    const w = 1000, h = 450;
+    const hubs: Pt[] = [
+      [135, 225],
+      [318, 225],
+      [500, 225],
+      [682, 225],
+      [865, 225],
+    ];
+    hubs.forEach(([hx, hy], idx) => {
+      const sides = idx % 2 === 0 ? 7 : 8;
+      const rCore = idx % 2 === 0 ? 28 : 34;
+      const rMid = 88;
+      const rOut = 172;
+      const rotOffset = idx * 0.28;
+
+      const core: Poly = [];
+      for (let k = 0; k < sides; k++) {
+        const a = rotOffset + (k / sides) * Math.PI * 2;
+        core.push([hx + Math.cos(a) * rCore, hy + Math.sin(a) * rCore]);
+      }
+      polys.push(core);
+
+      for (let k = 0; k < sides; k++) {
+        const a0 = rotOffset + (k / sides) * Math.PI * 2 + 0.08;
+        const a1 = rotOffset + ((k + 1) / sides) * Math.PI * 2 - 0.08;
+        polys.push([
+          [hx + Math.cos(a0) * (rCore + 14), hy + Math.sin(a0) * (rCore + 14)],
+          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
+          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
+          [hx + Math.cos(a1) * (rCore + 14), hy + Math.sin(a1) * (rCore + 14)],
+        ]);
+
+        const am = (a0 + a1) / 2;
+        polys.push([
+          [hx + Math.cos(a0) * (rMid + 14), hy + Math.sin(a0) * (rMid + 14)],
+          [hx + Math.cos(a0) * rOut, Math.min(h - 28, Math.max(28, hy + Math.sin(a0) * rOut))],
+          [hx + Math.cos(am - 0.05) * (rOut * 0.96), Math.min(h - 28, Math.max(28, hy + Math.sin(am - 0.05) * (rOut * 0.96)))],
+          [hx + Math.cos(am - 0.05) * (rMid + 14), hy + Math.sin(am - 0.05) * (rMid + 14)],
+        ]);
+        polys.push([
+          [hx + Math.cos(am + 0.05) * (rMid + 14), hy + Math.sin(am + 0.05) * (rMid + 14)],
+          [hx + Math.cos(am + 0.05) * (rOut * 0.96), Math.min(h - 28, Math.max(28, hy + Math.sin(am + 0.05) * (rOut * 0.96)))],
+          [hx + Math.cos(a1) * rOut, Math.min(h - 28, Math.max(28, hy + Math.sin(a1) * rOut))],
+          [hx + Math.cos(a1) * (rMid + 14), hy + Math.sin(a1) * (rMid + 14)],
+        ]);
+      }
+    });
+
+    for (let i = 0; i < hubs.length - 1; i++) {
+      const mx = (hubs[i]![0] + hubs[i + 1]![0]) / 2;
+      polys.push([[mx - 42, 28], [mx + 42, 28], [mx, 95]]);
+      polys.push([[mx - 42, h - 28], [mx + 42, h - 28], [mx, h - 95]]);
+    }
+    return { polys, w, h };
+  }
 
   if (type === "rosette") {
     const w = 1000, h = 1000, cx = 500, cy = 500;
@@ -1068,6 +1043,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 }
 
 export type CustomAutoDesignId =
+  | "auto_balcon_fracture"
   | "auto_royal_medaillons"
   | "auto_arche_treillis"
   | "auto_moucharabieh"
@@ -1075,37 +1051,21 @@ export type CustomAutoDesignId =
   | "auto_parametrique_3d"
   | "auto_art_deco"
   | "auto_zellige_royal"
-  | "auto_claustra_organique"
-  | "auto_soleil_sahel"
-  | "auto_lames_architecturales"
-  | "auto_cadre_ecoincons"
-  | "auto_soubassement_grille"
-  | "auto_grille_barreaudage"
-  | "auto_cadre_rosaces_angle";
+  | "auto_claustra_organique";
 
 export const CUSTOM_AUTO_DESIGNS: { id: CustomAutoDesignId; label: string; desc: string }[] = [
-  { id: "auto_cadre_ecoincons", label: "★ Cadre Prestige & Écoinçons d'Angle", desc: "4 écoinçons rayonnants + double liseré périmétrique avec centre plein" },
-  { id: "auto_soubassement_grille", label: "★ Portail Soubassement Plein & Grille", desc: "Tôle basse pleine anti-projection + treillis géométrique supérieur" },
-  { id: "auto_grille_barreaudage", label: "★ Grille Barreaudage & Frise Losanges", desc: "Fentes verticales calibrées + frise haute pour garde-corps et fenêtres" },
-  { id: "auto_cadre_rosaces_angle", label: "★ Cadre Décoratif & Rosaces d'Angle", desc: "Pourtour ajouré à 4 médaillons d'angle pour enseigne, miroir ou porte" },
+  { id: "auto_balcon_fracture", label: "★ Balcon Étoiles Fracturées (Toile Géométrique)", desc: "Frise étoilée entrelacée recalibrée sur toute longueur (ex: 1000 × 450 mm)" },
   { id: "auto_royal_medaillons", label: "★ Médaillons Royaux & Dentelle Double", desc: "Rosaces multi-couronnes + liseré périmétrique et treillis diamant" },
   { id: "auto_zellige_royal", label: "★ Zellige Impérial & Étoiles Imbriquées", desc: "Pavage marocain haute précision recalibré sur W × H sans déformation" },
-  { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique sans étirement" },
-  { id: "auto_soleil_sahel", label: "★ Soleil Rayonnant & Chevrons Sahel", desc: "Astre central parfait + motifs géométriques sénégalais adaptés à W × H" },
+  { id: "auto_arche_treillis", label: "★ Coupole Mauresque & Colonnes", desc: "Double arc rayonnant, chapiteaux et grille géométrique proportionnelle" },
   { id: "auto_savane_baobabs", label: "★ Fresque Savane, Baobabs & Soleil", desc: "Paysage panoramique complet ajusté à la largeur et hauteur" },
   { id: "auto_claustra_organique", label: "★ Claustra Végétal & Nervures", desc: "Feuillage stylisé et tiges élancées adaptées à tout format" },
-  { id: "auto_lames_architecturales", label: "★ Lames Architecturales Modernes", desc: "Persienne contemporaine à ajours progressifs calibrés au millimètre" },
   { id: "auto_moucharabieh", label: "Moucharabieh Étoiles 8 Branches", desc: "Grille orientale traditionnelle calculée selon W × H" },
   { id: "auto_parametrique_3d", label: "Grille Paramétrique 3D Topographique", desc: "Alvéoles hexagonales modulées créant un effet de relief 3D" },
   { id: "auto_art_deco", label: "Éventails Art Déco & Arcs", desc: "Arcs concentriques multi-colonnes recalibrés selon la taille" },
 ];
 
-export function generateCustomSizedMotif(
-  type: CustomAutoDesignId,
-  targetW: number,
-  targetH: number,
-  opts?: { kickplateMm?: number },
-): { polys: Poly[]; w: number; h: number } {
+export function generateCustomSizedMotif(type: CustomAutoDesignId, targetW: number, targetH: number): { polys: Poly[]; w: number; h: number } {
   const polys: Poly[] = [];
   const w = Math.max(200, targetW);
   const h = Math.max(200, targetH);
@@ -1115,147 +1075,55 @@ export function generateCustomSizedMotif(
   const isHorizontal = w > h * 1.15;
   const isSquare = !isHorizontal && h <= w * 1.25;
 
-  if (type === "auto_cadre_ecoincons") {
-    const cornerR = Math.min(minDim * 0.34, 280);
-    const rays = 8;
-    const cornersCfg: { x: number; y: number; aStart: number; aEnd: number }[] = [
-      { x: 25, y: 25, aStart: 0, aEnd: Math.PI / 2 },
-      { x: w - 25, y: 25, aStart: Math.PI / 2, aEnd: Math.PI },
-      { x: w - 25, y: h - 25, aStart: Math.PI, aEnd: Math.PI * 1.5 },
-      { x: 25, y: h - 25, aStart: Math.PI * 1.5, aEnd: Math.PI * 2 },
-    ];
-    for (const c of cornersCfg) {
-      for (const [ri, ro] of [[cornerR * 0.22, cornerR * 0.54], [cornerR * 0.62, cornerR]] as [number, number][]) {
-        for (let i = 0; i < rays; i++) {
-          const a0 = c.aStart + (i / rays) * (c.aEnd - c.aStart) + 0.025;
-          const a1 = c.aStart + ((i + 1) / rays) * (c.aEnd - c.aStart) - 0.025;
-          polys.push([
-            [c.x + Math.cos(a0) * ri, c.y + Math.sin(a0) * ri],
-            [c.x + Math.cos(a0) * ro, c.y + Math.sin(a0) * ro],
-            [c.x + Math.cos(a1) * ro, c.y + Math.sin(a1) * ro],
-            [c.x + Math.cos(a1) * ri, c.y + Math.sin(a1) * ri],
-          ]);
-        }
-      }
-    }
-    const spanX = w - 2 * (cornerR + 45);
-    if (spanX > 60) {
-      const segs = Math.max(1, Math.round(spanX / 110));
-      const step = spanX / segs;
-      for (let i = 0; i < segs; i++) {
-        const x0 = cornerR + 45 + i * step + 6;
-        const x1 = x0 + step - 12;
-        polys.push([[x0, 28], [x1, 28], [x1, 44], [x0, 44]]);
-        polys.push([[x0, h - 44], [x1, h - 44], [x1, h - 28], [x0, h - 28]]);
-      }
-    }
-    const spanY = h - 2 * (cornerR + 45);
-    if (spanY > 60) {
-      const segs = Math.max(1, Math.round(spanY / 110));
-      const step = spanY / segs;
-      for (let i = 0; i < segs; i++) {
-        const y0 = cornerR + 45 + i * step + 6;
-        const y1 = y0 + step - 12;
-        polys.push([[28, y0], [44, y0], [44, y1], [28, y1]]);
-        polys.push([[w - 44, y0], [w - 28, y0], [w - 28, y1], [w - 44, y1]]);
-      }
-    }
-    return { polys, w, h };
-  }
+  if (type === "auto_balcon_fracture") {
+    const count = Math.max(2, Math.round(w / 195));
+    const stepX = (w - 40) / count;
+    const rOut = Math.min(stepX * 0.48, h * 0.44);
+    const rMid = rOut * 0.52;
+    const rCore = rOut * 0.18;
 
-  if (type === "auto_soubassement_grille") {
-    const solidBottom = Math.min(h * 0.65, Math.max(120, opts?.kickplateMm ?? Math.round(h * 0.32)));
-    const gridH = h - solidBottom - 40;
-    if (gridH > 80) {
-      const cols = Math.max(3, Math.round((w - 60) / 130));
-      const rows = Math.max(2, Math.round(gridH / 130));
-      const stepX = (w - 60) / cols;
-      const stepY = gridH / rows;
-      const rUniform = Math.min(stepX, stepY) * 0.37;
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const x = 30 + stepX * (c + 0.5);
-          const y = 20 + stepY * (r + 0.5);
-          polys.push([[x, y - rUniform], [x + rUniform, y], [x, y + rUniform], [x - rUniform, y]]);
-        }
+    for (let idx = 0; idx < count; idx++) {
+      const hx = 20 + stepX * (idx + 0.5);
+      const hy = cy;
+      const sides = idx % 2 === 0 ? 7 : 8;
+      const rotOffset = idx * 0.28;
+
+      const core: Poly = [];
+      for (let k = 0; k < sides; k++) {
+        const a = rotOffset + (k / sides) * Math.PI * 2;
+        core.push([hx + Math.cos(a) * rCore, hy + Math.sin(a) * rCore]);
       }
-    }
-    const sepY = h - solidBottom;
-    const bandCols = Math.max(3, Math.round((w - 60) / 110));
-    const bandStep = (w - 60) / bandCols;
-    for (let c = 0; c < bandCols; c++) {
-      const x0 = 30 + c * bandStep + 6;
-      const x1 = x0 + bandStep - 12;
-      polys.push([[x0, sepY - 8], [x1, sepY - 8], [x1, sepY + 8], [x0, sepY + 8]]);
-    }
-    return { polys, w, h };
-  }
+      polys.push(core);
 
-  if (type === "auto_grille_barreaudage") {
-    const friezeH = Math.min(180, h * 0.24);
-    const cols = Math.max(4, Math.round((w - 60) / 95));
-    const stepX = (w - 60) / cols;
-    const dSize = Math.min(stepX * 0.36, friezeH * 0.36);
-    for (let c = 0; c < cols; c++) {
-      const x = 30 + stepX * (c + 0.5);
-      const fy = 20 + friezeH * 0.5;
-      polys.push([[x, fy - dSize], [x + dSize, fy], [x, fy + dSize], [x - dSize, fy]]);
-
-      const barTop = 20 + friezeH + 18;
-      const barBot = h - 25;
-      if (barBot - barTop > 60) {
-        const halfSlot = Math.min(22, stepX * 0.32);
-        polys.push([
-          [x - halfSlot, barTop],
-          [x + halfSlot, barTop],
-          [x + halfSlot, barBot],
-          [x - halfSlot, barBot],
-        ]);
-      }
-    }
-    return { polys, w, h };
-  }
-
-  if (type === "auto_cadre_rosaces_angle") {
-    const r = Math.min(minDim * 0.16, 145);
-    const pad = r + 26;
-    const cornersPts: Pt[] = [
-      [pad, pad],
-      [w - pad, pad],
-      [w - pad, h - pad],
-      [pad, h - pad],
-    ];
-    for (const [mx, my] of cornersPts) {
-      const petals = 12;
-      for (let i = 0; i < petals; i++) {
-        const a0 = (i / petals) * Math.PI * 2 + 0.03;
-        const a1 = ((i + 1) / petals) * Math.PI * 2 - 0.03;
+      for (let k = 0; k < sides; k++) {
+        const a0 = rotOffset + (k / sides) * Math.PI * 2 + 0.08;
+        const a1 = rotOffset + ((k + 1) / sides) * Math.PI * 2 - 0.08;
         const am = (a0 + a1) / 2;
         polys.push([
-          [mx + Math.cos(a0) * (r * 0.32), my + Math.sin(a0) * (r * 0.32)],
-          [mx + Math.cos(am) * r, my + Math.sin(am) * r],
-          [mx + Math.cos(a1) * (r * 0.32), my + Math.sin(a1) * (r * 0.32)],
+          [hx + Math.cos(a0) * (rCore + 10), hy + Math.sin(a0) * (rCore + 10)],
+          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
+          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
+          [hx + Math.cos(a1) * (rCore + 10), hy + Math.sin(a1) * (rCore + 10)],
+        ]);
+        polys.push([
+          [hx + Math.cos(a0) * (rMid + 10), hy + Math.sin(a0) * (rMid + 10)],
+          [hx + Math.cos(a0) * rOut, Math.min(h - 18, Math.max(18, hy + Math.sin(a0) * rOut))],
+          [hx + Math.cos(am - 0.05) * (rOut * 0.96), Math.min(h - 18, Math.max(18, hy + Math.sin(am - 0.05) * (rOut * 0.96)))],
+          [hx + Math.cos(am - 0.05) * (rMid + 10), hy + Math.sin(am - 0.05) * (rMid + 10)],
+        ]);
+        polys.push([
+          [hx + Math.cos(am + 0.05) * (rMid + 10), hy + Math.sin(am + 0.05) * (rMid + 10)],
+          [hx + Math.cos(am + 0.05) * (rOut * 0.96), Math.min(h - 18, Math.max(18, hy + Math.sin(am + 0.05) * (rOut * 0.96)))],
+          [hx + Math.cos(a1) * rOut, Math.min(h - 18, Math.max(18, hy + Math.sin(a1) * rOut))],
+          [hx + Math.cos(a1) * (rMid + 10), hy + Math.sin(a1) * (rMid + 10)],
         ]);
       }
-    }
-    const dStep = 72;
-    const dR = 16;
-    const countX = Math.max(1, Math.floor((w - 2 * (pad + r + 15)) / dStep));
-    if (countX >= 1) {
-      const sx = (w - 2 * (pad + r + 15)) / countX;
-      for (let i = 0; i <= countX; i++) {
-        const x = pad + r + 15 + i * sx;
-        polys.push([[x, pad - dR], [x + dR, pad], [x, pad + dR], [x - dR, pad]]);
-        polys.push([[x, h - pad - dR], [x + dR, h - pad], [x, h - pad + dR], [x - dR, h - pad]]);
-      }
-    }
-    const countY = Math.max(1, Math.floor((h - 2 * (pad + r + 15)) / dStep));
-    if (countY >= 1) {
-      const sy = (h - 2 * (pad + r + 15)) / countY;
-      for (let j = 0; j <= countY; j++) {
-        const y = pad + r + 15 + j * sy;
-        polys.push([[pad, y - dR], [pad + dR, y], [pad, y + dR], [pad - dR, y]]);
-        polys.push([[w - pad, y - dR], [w - pad + dR, y], [w - pad, y + dR], [w - pad - dR, y]]);
+      if (idx < count - 1) {
+        const mx = hx + stepX / 2;
+        const triW = stepX * 0.22;
+        const triH = Math.min(55, h * 0.16);
+        polys.push([[mx - triW, 18], [mx + triW, 18], [mx, 18 + triH]]);
+        polys.push([[mx - triW, h - 18], [mx + triW, h - 18], [mx, h - 18 - triH]]);
       }
     }
     return { polys, w, h };
@@ -1342,12 +1210,13 @@ export function generateCustomSizedMotif(
   }
 
   if (type === "auto_arche_treillis") {
-    const rOut = Math.min((w - 80) * 0.48, h * 0.35);
-    const baseY = rOut + 35;
-    const rMid = rOut * 0.58;
-    const rIn = rOut * 0.24;
-    const rays = Math.max(9, Math.round(rOut / 34));
-    for (const [ri, ro] of [[rIn, rMid * 0.9], [rMid, rOut]] as [number, number][]) {
+    const archH = Math.min(h * 0.36, w * 0.45);
+    const baseY = archH + 30;
+    const rOut = Math.min(w * 0.44, archH * 0.92);
+    const rMid = rOut * 0.56;
+    const rIn = rOut * 0.22;
+    const rays = Math.max(9, Math.round(w / 75));
+    for (const [ri, ro] of [[rIn, rMid * 0.92], [rMid, rOut]] as [number, number][]) {
       for (let i = 0; i < rays; i++) {
         const a0 = Math.PI - (i / rays) * Math.PI + 0.025;
         const a1 = Math.PI - ((i + 1) / rays) * Math.PI - 0.025;
@@ -1359,68 +1228,20 @@ export function generateCustomSizedMotif(
         ]);
       }
     }
-    const startY = baseY + 45;
+    const startY = baseY + 55;
     const availH = h - startY - 35;
     if (availH > 65) {
-      const cols = Math.max(4, Math.round((w - 70) / 135));
-      const rows = Math.max(1, Math.round(availH / 135));
+      const cols = Math.max(4, Math.round((w - 70) / 140));
+      const rows = Math.max(1, Math.round(availH / 130));
       const stepX = (w - 70) / cols;
       const stepY = availH / rows;
-      const rUniform = Math.min(stepX, stepY) * 0.36;
+      const rx = stepX * 0.36, ry = stepY * 0.36;
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
           const x = 35 + stepX * (c + 0.5);
           const y = startY + stepY * (r + 0.5);
-          polys.push([[x, y - rUniform], [x + rUniform, y], [x, y + rUniform], [x - rUniform, y]]);
+          polys.push([[x, y - ry], [x + rx, y], [x, y + ry], [x - rx, y]]);
         }
-      }
-    }
-    return { polys, w, h };
-  }
-
-  if (type === "auto_soleil_sahel") {
-    const sunR = minDim * 0.32;
-    const rays = 16;
-    for (let i = 0; i < rays; i++) {
-      const a0 = (i / rays) * Math.PI * 2 + 0.025;
-      const a1 = ((i + 1) / rays) * Math.PI * 2 - 0.025;
-      polys.push([
-        [cx + Math.cos(a0) * (sunR * 0.35), cy + Math.sin(a0) * (sunR * 0.35)],
-        [cx + Math.cos(a0) * sunR, cy + Math.sin(a0) * sunR],
-        [cx + Math.cos(a1) * sunR, cy + Math.sin(a1) * sunR],
-        [cx + Math.cos(a1) * (sunR * 0.35), cy + Math.sin(a1) * (sunR * 0.35)],
-      ]);
-    }
-    const rows = Math.max(4, Math.round((h - 80) / 130));
-    const rowH = (h - 80) / rows;
-    const bandW = Math.min(110, w * 0.14);
-    for (let r = 0; r < rows; r++) {
-      const y = 40 + rowH * (r + 0.5);
-      const halfH = rowH * 0.32;
-      polys.push([[40, y - halfH], [40 + bandW, y], [40, y + halfH]]);
-      polys.push([[w - 40, y - halfH], [w - 40 - bandW, y], [w - 40, y + halfH]]);
-    }
-    return { polys, w, h };
-  }
-
-  if (type === "auto_lames_architecturales") {
-    const cols = Math.max(3, Math.round((w - 80) / 160));
-    const rows = Math.max(6, Math.round((h - 80) / 95));
-    const colW = (w - 80) / cols;
-    const rowH = (h - 80) / rows;
-    for (let c = 0; c < cols; c++) {
-      for (let r = 0; r < rows; r++) {
-        const wave = 0.55 + 0.32 * Math.sin((r / rows) * Math.PI * 2 + c * 0.9);
-        const slotW = colW * 0.76 * wave;
-        const slotH = rowH * 0.56;
-        const x0 = 40 + colW * (c + 0.5) - slotW / 2;
-        const y0 = 40 + rowH * (r + 0.5) - slotH / 2;
-        polys.push([
-          [x0, y0],
-          [x0 + slotW, y0],
-          [x0 + slotW, y0 + slotH],
-          [x0, y0 + slotH],
-        ]);
       }
     }
     return { polys, w, h };
@@ -1567,13 +1388,7 @@ export function generateCustomSizedMotif(
 
 const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
-export function toDXF(
-  outer: Poly,
-  cuts: Poly[],
-  totalH: number,
-  floatingIndices: number[] = [],
-  bridgePolys: Poly[] = [],
-): string {
+export function toDXF(outer: Poly, cuts: Poly[], totalH: number, floatingIndices: number[] = []): string {
   const L: string[] = [
     "0", "SECTION", "2", "HEADER",
     "9", "$ACADVER", "1", "AC1015",
@@ -1592,7 +1407,6 @@ export function toDXF(
     if (floatSet.has(idx)) add(c, "ZONES_FRAGILES_ILOTS", 2);
     else add(c, "DECOUPE_INTERIEURE", 1);
   });
-  bridgePolys.forEach((bp) => add(bp, "PONTS_MAINTIEN", 3));
   L.push("0", "ENDSEC", "0", "EOF");
   return L.join("\n") + "\n";
 }
@@ -1600,13 +1414,12 @@ export function toDXF(
 export const polyToPath = (p: Poly) =>
   "M" + p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
 
-export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number, bridgePolys: Poly[] = []): string {
+export function toSVG(outer: Poly, cuts: Poly[], w: number, totalH: number): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(w)}mm" height="${f(totalH)}mm" viewBox="0 0 ${f(w)} ${f(totalH)}">
 <g fill="none" stroke-width="0.2">
 <path id="contour" stroke="#000" d="${polyToPath(outer)}"/>
 <path id="decoupe" stroke="#f00" d="${cuts.map(polyToPath).join("")}"/>
-${bridgePolys.length > 0 ? `<path id="ponts" stroke="#0a0" d="${bridgePolys.map(polyToPath).join("")}"/>` : ""}
 </g>
 </svg>`;
 }
