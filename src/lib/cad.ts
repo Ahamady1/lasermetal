@@ -423,19 +423,59 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
 
   if (type === "balcon_etoiles_fracturees") {
     const w = 1000, h = 450;
-    const hubs: Pt[] = [[135, 225], [318, 225], [500, 225], [682, 225], [865, 225]];
-    hubs.forEach(([hx, hy], idx) => {
-      const sides = idx % 2 === 0 ? 7 : 8;
-      const rCore = idx % 2 === 0 ? 28 : 34;
-      const rMid = 88;
-      const rOut = 172;
-      const rotOffset = idx * 0.28;
+    const hubs: Pt[] = [
+      [115, 225],
+      [307, 225],
+      [500, 225],
+      [693, 225],
+      [885, 225],
+    ];
+    const halfSpacing = 96;
+    const marginY = 24;
+    const maxY = h - marginY;
 
-      const core: Poly = [];
-      for (let k = 0; k < sides; k++) {
-        const a = rotOffset + (k / sides) * Math.PI * 2;
-        core.push([hx + Math.cos(a) * rCore, hy + Math.sin(a) * rCore]);
+    hubs.forEach(([hx, hy], idx) => {
+      const rays = idx % 2 === 1 ? 10 : 8;
+      const rot = idx % 2 === 1 ? Math.PI / 10 : Math.PI / 8;
+      const rIn = 34;
+      const rMid = 96;
+
+      for (let k = 0; k < rays; k++) {
+        const a0 = rot + (k / rays) * Math.PI * 2 + 0.055;
+        const a1 = rot + ((k + 1) / rays) * Math.PI * 2 - 0.055;
+        if (a1 <= a0) continue;
+
+        // 1. Anneau intérieur autour du moyeu plein
+        polys.push([
+          [hx + Math.cos(a0) * rIn, hy + Math.sin(a0) * rIn],
+          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
+          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
+          [hx + Math.cos(a1) * rIn, hy + Math.sin(a1) * rIn],
+        ]);
+
+        // 2. Cellule externe prolongée jusqu'au bord de la cellule (toile d'araignée)
+        const clampToCell = (ang: number): Pt => {
+          const dx = Math.cos(ang);
+          const dy = Math.sin(ang);
+          const tx = dx > 0 ? halfSpacing / dx : dx < 0 ? -halfSpacing / dx : 9999;
+          const ty = dy > 0 ? (maxY - hy) / dy : dy < 0 ? (marginY - hy) / dy : 9999;
+          const t = Math.min(tx, ty, 205);
+          return [hx + dx * t, hy + dy * t];
+        };
+
+        const pOut0 = clampToCell(a0);
+        const pOut1 = clampToCell(a1);
+        const pIn0: Pt = [hx + Math.cos(a0) * (rMid + 14), hy + Math.sin(a0) * (rMid + 14)];
+        const pIn1: Pt = [hx + Math.cos(a1) * (rMid + 14), hy + Math.sin(a1) * (rMid + 14)];
+
+        if (Math.hypot(pOut0[0] - pIn0[0], pOut0[1] - pIn0[1]) > 14) {
+          polys.push([pIn0, pOut0, pOut1, pIn1]);
+        }
       }
+    });
+
+    return { polys, w, h };
+  }
       polys.push(core);
 
       for (let k = 0; k < sides; k++) {
@@ -1063,24 +1103,55 @@ export function generateCustomSizedMotif(
   const isHorizontal = w > h * 1.15;
   const isSquare = !isHorizontal && h <= w * 1.25;
 
-  if (type === "auto_balcon_fracture") {
-    const count = Math.max(2, Math.round(w / 195));
-    const stepX = (w - 40) / count;
-    const rOut = Math.min(stepX * 0.48, h * 0.44);
-    const rMid = rOut * 0.52;
-    const rCore = rOut * 0.18;
+if (type === "auto_balcon_fracture") {
+    const count = Math.max(2, Math.round(w / 192));
+    const cellW = (w - 32) / count;
+    const halfSpacing = cellW * 0.48;
+    const marginY = 18;
+    const maxY = h - marginY;
+    const rMax = Math.min(halfSpacing, h * 0.45);
+    const rIn = rMax * 0.22;
+    const rMid = rMax * 0.54;
 
     for (let idx = 0; idx < count; idx++) {
-      const hx = 20 + stepX * (idx + 0.5);
+      const hx = 16 + cellW * (idx + 0.5);
       const hy = cy;
-      const sides = idx % 2 === 0 ? 7 : 8;
-      const rotOffset = idx * 0.28;
+      const rays = idx % 2 === 1 ? 10 : 8;
+      const rot = idx % 2 === 1 ? Math.PI / 10 : Math.PI / 8;
 
-      const core: Poly = [];
-      for (let k = 0; k < sides; k++) {
-        const a = rotOffset + (k / sides) * Math.PI * 2;
-        core.push([hx + Math.cos(a) * rCore, hy + Math.sin(a) * rCore]);
+      for (let k = 0; k < rays; k++) {
+        const a0 = rot + (k / rays) * Math.PI * 2 + 0.055;
+        const a1 = rot + ((k + 1) / rays) * Math.PI * 2 - 0.055;
+        if (a1 <= a0) continue;
+
+        polys.push([
+          [hx + Math.cos(a0) * rIn, hy + Math.sin(a0) * rIn],
+          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
+          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
+          [hx + Math.cos(a1) * rIn, hy + Math.sin(a1) * rIn],
+        ]);
+
+        const clampToCell = (ang: number): Pt => {
+          const dx = Math.cos(ang);
+          const dy = Math.sin(ang);
+          const tx = dx > 0 ? halfSpacing / dx : dx < 0 ? -halfSpacing / dx : 9999;
+          const ty = dy > 0 ? (maxY - hy) / dy : dy < 0 ? (marginY - hy) / dy : 9999;
+          const t = Math.min(tx, ty, rMax * 1.15);
+          return [hx + dx * t, hy + dy * t];
+        };
+
+        const pOut0 = clampToCell(a0);
+        const pOut1 = clampToCell(a1);
+        const pIn0: Pt = [hx + Math.cos(a0) * (rMid + 12), hy + Math.sin(a0) * (rMid + 12)];
+        const pIn1: Pt = [hx + Math.cos(a1) * (rMid + 12), hy + Math.sin(a1) * (rMid + 12)];
+
+        if (Math.hypot(pOut0[0] - pIn0[0], pOut0[1] - pIn0[1]) > 12) {
+          polys.push([pIn0, pOut0, pOut1, pIn1]);
+        }
       }
+    }
+    return { polys, w, h };
+  }
       polys.push(core);
 
       for (let k = 0; k < sides; k++) {
