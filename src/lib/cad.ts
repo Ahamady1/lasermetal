@@ -409,7 +409,7 @@ export const LIBRARY_MOTIFS: { id: LibraryMotifId; label: string; category: stri
   { id: "arbre_vie", label: "Arbre de Vie Circulaire", category: "Médaillons & Rosaces", desc: "Branches et racines reliées au cadre" },
   { id: "rosette", label: "Rosace Solaire 3 Couronnes", category: "Médaillons & Rosaces", desc: "Étoile rayonnante symétrique" },
 
-  { id: "balcon_etoiles_fracturees", label: "★ Balcon Étoiles Fracturées (1000 × 450)", category: "Grilles & Garde-corps", desc: "Frise garde-corps 45cm × 1m à rosaces étoilées et toile géométrique" },
+  { id: "balcon_etoiles_fracturees", label: "★ Balcon Étoiles Fracturées (1000 × 450)", category: "Grilles & Garde-corps", desc: "Frise garde-corps 45cm × 1m à 5 rosaces étoilées et toile géométrique" },
   { id: "zellige_labyrinthe", label: "Labyrinthe Zellige & Croix Berbères", category: "Grilles & Garde-corps", desc: "Pavage géométrique haute densité" },
   { id: "bambou_zen", label: "Bambou Zen & Tiges Entrecroisées", category: "Grilles & Garde-corps", desc: "Cannes segmentées et feuillage léger" },
   { id: "vortex_fibonacci", label: "Vortex Géométrique / Spirale", category: "Grilles & Garde-corps", desc: "Tourbillon de facettes triangulaires" },
@@ -445,7 +445,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
         const a1 = rot + ((k + 1) / rays) * Math.PI * 2 - 0.055;
         if (a1 <= a0) continue;
 
-        // 1. Anneau intérieur autour du moyeu plein
         polys.push([
           [hx + Math.cos(a0) * rIn, hy + Math.sin(a0) * rIn],
           [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
@@ -453,7 +452,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
           [hx + Math.cos(a1) * rIn, hy + Math.sin(a1) * rIn],
         ]);
 
-        // 2. Cellule externe prolongée jusqu'au bord de la cellule (toile d'araignée)
         const clampToCell = (ang: number): Pt => {
           const dx = Math.cos(ang);
           const dy = Math.sin(ang);
@@ -474,39 +472,6 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
       }
     });
 
-    return { polys, w, h };
-  }
-      polys.push(core);
-
-      for (let k = 0; k < sides; k++) {
-        const a0 = rotOffset + (k / sides) * Math.PI * 2 + 0.08;
-        const a1 = rotOffset + ((k + 1) / sides) * Math.PI * 2 - 0.08;
-        polys.push([
-          [hx + Math.cos(a0) * (rCore + 14), hy + Math.sin(a0) * (rCore + 14)],
-          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
-          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
-          [hx + Math.cos(a1) * (rCore + 14), hy + Math.sin(a1) * (rCore + 14)],
-        ]);
-        const am = (a0 + a1) / 2;
-        polys.push([
-          [hx + Math.cos(a0) * (rMid + 14), hy + Math.sin(a0) * (rMid + 14)],
-          [hx + Math.cos(a0) * rOut, Math.min(h - 28, Math.max(28, hy + Math.sin(a0) * rOut))],
-          [hx + Math.cos(am - 0.05) * (rOut * 0.96), Math.min(h - 28, Math.max(28, hy + Math.sin(am - 0.05) * (rOut * 0.96)))],
-          [hx + Math.cos(am - 0.05) * (rMid + 14), hy + Math.sin(am - 0.05) * (rMid + 14)],
-        ]);
-        polys.push([
-          [hx + Math.cos(am + 0.05) * (rMid + 14), hy + Math.sin(am + 0.05) * (rMid + 14)],
-          [hx + Math.cos(am + 0.05) * (rOut * 0.96), Math.min(h - 28, Math.max(28, hy + Math.sin(am + 0.05) * (rOut * 0.96)))],
-          [hx + Math.cos(a1) * rOut, Math.min(h - 28, Math.max(28, hy + Math.sin(a1) * rOut))],
-          [hx + Math.cos(a1) * (rMid + 14), hy + Math.sin(a1) * (rMid + 14)],
-        ]);
-      }
-    });
-    for (let i = 0; i < hubs.length - 1; i++) {
-      const mx = (hubs[i]![0] + hubs[i + 1]![0]) / 2;
-      polys.push([[mx - 42, 28], [mx + 42, 28], [mx, 95]]);
-      polys.push([[mx - 42, h - 28], [mx + 42, h - 28], [mx, h - 95]]);
-    }
     return { polys, w, h };
   }
 
@@ -534,8 +499,7 @@ export function generateLibraryMotif(type: LibraryMotifId): { polys: Poly[]; w: 
     const w = 900, h = 2100, cx = 450;
     for (let col = 0; col < 5; col++) {
       for (let row = 0; row < 10; row++) {
-        const x = 110 + col * 170;
-        const y = 420 + row * 155;
+        const x = 110 + col * 170, y = 420 + row * 155;
         polys.push([[x, y - 55], [x + 62, y], [x, y + 55], [x - 62, y]]);
       }
     }
@@ -1103,7 +1067,7 @@ export function generateCustomSizedMotif(
   const isHorizontal = w > h * 1.15;
   const isSquare = !isHorizontal && h <= w * 1.25;
 
-if (type === "auto_balcon_fracture") {
+  if (type === "auto_balcon_fracture") {
     const count = Math.max(2, Math.round(w / 192));
     const cellW = (w - 32) / count;
     const halfSpacing = cellW * 0.48;
@@ -1148,41 +1112,6 @@ if (type === "auto_balcon_fracture") {
         if (Math.hypot(pOut0[0] - pIn0[0], pOut0[1] - pIn0[1]) > 12) {
           polys.push([pIn0, pOut0, pOut1, pIn1]);
         }
-      }
-    }
-    return { polys, w, h };
-  }
-      polys.push(core);
-
-      for (let k = 0; k < sides; k++) {
-        const a0 = rotOffset + (k / sides) * Math.PI * 2 + 0.08;
-        const a1 = rotOffset + ((k + 1) / sides) * Math.PI * 2 - 0.08;
-        const am = (a0 + a1) / 2;
-        polys.push([
-          [hx + Math.cos(a0) * (rCore + 10), hy + Math.sin(a0) * (rCore + 10)],
-          [hx + Math.cos(a0) * rMid, hy + Math.sin(a0) * rMid],
-          [hx + Math.cos(a1) * rMid, hy + Math.sin(a1) * rMid],
-          [hx + Math.cos(a1) * (rCore + 10), hy + Math.sin(a1) * (rCore + 10)],
-        ]);
-        polys.push([
-          [hx + Math.cos(a0) * (rMid + 10), hy + Math.sin(a0) * (rMid + 10)],
-          [hx + Math.cos(a0) * rOut, Math.min(h - 18, Math.max(18, hy + Math.sin(a0) * rOut))],
-          [hx + Math.cos(am - 0.05) * (rOut * 0.96), Math.min(h - 18, Math.max(18, hy + Math.sin(am - 0.05) * (rOut * 0.96)))],
-          [hx + Math.cos(am - 0.05) * (rMid + 10), hy + Math.sin(am - 0.05) * (rMid + 10)],
-        ]);
-        polys.push([
-          [hx + Math.cos(am + 0.05) * (rMid + 10), hy + Math.sin(am + 0.05) * (rMid + 10)],
-          [hx + Math.cos(am + 0.05) * (rOut * 0.96), Math.min(h - 18, Math.max(18, hy + Math.sin(am + 0.05) * (rOut * 0.96)))],
-          [hx + Math.cos(a1) * rOut, Math.min(h - 18, Math.max(18, hy + Math.sin(a1) * rOut))],
-          [hx + Math.cos(a1) * (rMid + 10), hy + Math.sin(a1) * (rMid + 10)],
-        ]);
-      }
-      if (idx < count - 1) {
-        const mx = hx + stepX / 2;
-        const triW = stepX * 0.22;
-        const triH = Math.min(55, h * 0.16);
-        polys.push([[mx - triW, 18], [mx + triW, 18], [mx, 18 + triH]]);
-        polys.push([[mx - triW, h - 18], [mx + triW, h - 18], [mx, h - 18 - triH]]);
       }
     }
     return { polys, w, h };
@@ -1334,8 +1263,7 @@ if (type === "auto_balcon_fracture") {
       const rx = stepX * 0.36, ry = stepY * 0.36;
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
-          const x = 35 + stepX * (c + 0.5);
-          const y = startY + stepY * (r + 0.5);
+          const x = 35 + stepX * (c + 0.5), y = startY + stepY * (r + 0.5);
           polys.push([[x, y - ry], [x + rx, y], [x, y + ry], [x - rx, y]]);
         }
       }
@@ -1350,10 +1278,8 @@ if (type === "auto_balcon_fracture") {
     const cellH = (h - 80) / rows;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const lx0 = 40 + cellW * (c + 0.5);
-        const ly0 = 40 + cellH * (r + 0.5);
-        const rx = cellW * 0.38;
-        const ry = cellH * 0.41;
+        const lx0 = 40 + cellW * (c + 0.5), ly0 = 40 + cellH * (r + 0.5);
+        const rx = cellW * 0.38, ry = cellH * 0.41;
         const rot = ((r + c) % 2 === 0 ? -1 : 1) * 0.32;
         const cos = Math.cos(rot), sin = Math.sin(rot);
         for (const side of [-1, 1]) {
@@ -1380,8 +1306,7 @@ if (type === "auto_balcon_fracture") {
     const radIn = radOut * 0.46;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const x = 40 + stepX * (c + 0.5);
-        const y = 40 + stepY * (r + 0.5);
+        const x = 40 + stepX * (c + 0.5), y = 40 + stepY * (r + 0.5);
         const star: Poly = [];
         for (let k = 0; k < 16; k++) {
           const a = (k / 16) * Math.PI * 2;
@@ -1431,8 +1356,7 @@ if (type === "auto_balcon_fracture") {
     const maxR = Math.min(cellW * 0.46, cellH * 0.88);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const x = 30 + cellW * (c + 0.5);
-        const y = 30 + cellH * (r + 0.94);
+        const x = 30 + cellW * (c + 0.5), y = 30 + cellH * (r + 0.94);
         for (let aIdx = 0; aIdx < 4; aIdx++) {
           const rIn = maxR * (0.14 + aIdx * 0.22);
           const rOut = rIn + maxR * 0.14;
