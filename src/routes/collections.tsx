@@ -4,8 +4,8 @@ import { computeLayout, polyToPath } from "@/lib/cad";
 import {
   EXCLUSIVE_MOTIFS,
   generateExclusiveMotif,
-  type ExclusiveMotifId,
   type ExclusiveMotifSpec,
+  type ExclusiveUniverse,
 } from "@/lib/exclusive-motifs";
 
 export const Route = createFileRoute("/collections")({
@@ -15,12 +15,20 @@ export const Route = createFileRoute("/collections")({
       {
         name: "description",
         content:
-          "Collection exclusive de motifs complexes et biomimétiques prêts pour la découpe laser et plasma CNC.",
+          "Collection exclusive de 24 modèles complexes, biomimétiques et architecturaux prêts pour la découpe laser et plasma CNC.",
       },
     ],
   }),
   component: CollectionsPage,
 });
+
+const UNIVERSE_CATEGORIES: Array<"Tous" | ExclusiveUniverse> = [
+  "Tous",
+  "Biomimétisme & Nature",
+  "Architecture & Fractales",
+  "Géométrie Sacrée & Orientale",
+  "Portails Prestige 2 Battants",
+];
 
 const FINISH_STYLES: Record<
   "steel" | "corten" | "black" | "gold" | "inox",
@@ -35,14 +43,25 @@ const FINISH_STYLES: Record<
 
 function CollectionsPage() {
   const navigate = useNavigate();
-  const [universeFilter, setUniverseFilter] = useState<string>("Tous");
+  const [universeFilter, setUniverseFilter] = useState<"Tous" | ExclusiveUniverse>("Tous");
+  const [searchQuery, setSearchQuery] = useState("");
   const [globalFinish, setGlobalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox" | "auto">("auto");
   const [inspectedMotif, setInspectedMotif] = useState<ExclusiveMotifSpec | null>(null);
 
   const filteredMotifs = useMemo(() => {
-    if (universeFilter === "Tous") return EXCLUSIVE_MOTIFS;
-    return EXCLUSIVE_MOTIFS.filter((m) => m.universe === universeFilter);
-  }, [universeFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return EXCLUSIVE_MOTIFS.filter((m) => {
+      const matchUniverse = universeFilter === "Tous" || m.universe === universeFilter;
+      if (!matchUniverse) return false;
+      if (!q) return true;
+      return (
+        m.title.toLowerCase().includes(q) ||
+        m.subtitle.toLowerCase().includes(q) ||
+        m.usageTag.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q)
+      );
+    });
+  }, [universeFilter, searchQuery]);
 
   function openInStudio(spec: ExclusiveMotifSpec) {
     const activeFinish = globalFinish === "auto" ? spec.recommendedFinish : globalFinish;
@@ -53,7 +72,6 @@ function CollectionsPage() {
     const innerH = Math.max(200, spec.recommendedH - 2 * spec.recommendedMargin);
     const generated = generateExclusiveMotif(spec.id, innerW, innerH);
 
-    // Enregistre le modèle calibré dans le brouillon actif puis ouvre le studio
     try {
       const existingRaw = localStorage.getItem("lasermetal_autosave_v1");
       const existing = existingRaw ? JSON.parse(existingRaw) : {};
@@ -99,11 +117,11 @@ function CollectionsPage() {
                   LaserMetal <span className="text-orange-600">Prestige</span>
                 </h1>
                 <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-800">
-                  BIOMIMÉTISME & FRACTALES
+                  {EXCLUSIVE_MOTIFS.length} MODÈLES EXCLUSIFS
                 </span>
               </div>
               <p className="font-mono text-[11px] text-slate-500">
-                Modèles architecturaux exclusifs · Zéro pièce flottante · Prêts pour Plasma & Laser
+                Biomimétisme, Géométrie Sacrée & Portails 2 Battants · Zéro pièce flottante
               </p>
             </div>
           </div>
@@ -118,75 +136,116 @@ function CollectionsPage() {
         </div>
       </header>
 
-      {/* --- BARRE DE FILTRES & RENDU MÉTAL --- */}
+      {/* --- BARRE DE FILTRES, RECHERCHE & RENDU MÉTAL --- */}
       <div className="mx-auto max-w-7xl px-4 pt-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {["Tous", "Biomimétisme & Nature", "Architecture & Fractales"].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setUniverseFilter(cat)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                  universeFilter === cat
-                    ? "bg-orange-600 text-white shadow-xs"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {UNIVERSE_CATEGORIES.map((cat) => {
+                const count =
+                  cat === "Tous"
+                    ? EXCLUSIVE_MOTIFS.length
+                    : EXCLUSIVE_MOTIFS.filter((m) => m.universe === cat).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setUniverseFilter(cat)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                      universeFilter === cat
+                        ? "bg-orange-600 text-white shadow-xs"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="w-full sm:w-64">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Rechercher un motif, portail, banian..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-orange-500 focus:bg-white"
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
-            <span className="mr-1 text-[11px] font-semibold text-slate-500">Finition aperçu :</span>
-            <button
-              type="button"
-              onClick={() => setGlobalFinish("auto")}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-                globalFinish === "auto"
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              Conseillée
-            </button>
-            {(Object.keys(FINISH_STYLES) as Array<keyof typeof FINISH_STYLES>).map((key) => {
-              const st = FINISH_STYLES[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setGlobalFinish(key)}
-                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                    globalFinish === key
-                      ? "bg-orange-600 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: st.dot }} />
-                  {st.label}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 font-mono text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-semibold text-slate-500">Finition aperçu :</span>
+              <button
+                type="button"
+                onClick={() => setGlobalFinish("auto")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  globalFinish === "auto"
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                Conseillée
+              </button>
+              {(Object.keys(FINISH_STYLES) as Array<keyof typeof FINISH_STYLES>).map((key) => {
+                const st = FINISH_STYLES[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setGlobalFinish(key)}
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      globalFinish === key
+                        ? "bg-orange-600 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-black/20"
+                      style={{ backgroundColor: st.dot }}
+                    />
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+        </div>
+
+        {/* --- COMPTEUR DYNAMIQUE --- */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-xs text-slate-500">
+          <span>
+            Affichage :{" "}
+            <strong className="text-slate-900">
+              {filteredMotifs.length} modèle(s) exclusif(s)
+            </strong>{" "}
+            sur {EXCLUSIVE_MOTIFS.length}
+          </span>
+          <span>Compatible Laser Fibre & Plasma CNC · Export DXF 1:1 en mm</span>
         </div>
 
         {/* --- GRILLE DES MODÈLES EXCLUSIFS --- */}
-        <div className="mt-6 grid grid-cols-1 gap-6 pb-12 md:grid-cols-2 lg:grid-cols-3">
-          {filteredMotifs.map((spec) => {
-            const finishKey = globalFinish === "auto" ? spec.recommendedFinish : globalFinish;
-            return (
-              <MotifShowcaseCard
-                key={spec.id}
-                spec={spec}
-                finishKey={finishKey}
-                onInspect={() => setInspectedMotif(spec)}
-                onUse={() => openInStudio(spec)}
-              />
-            );
-          })}
-        </div>
+        {filteredMotifs.length === 0 ? (
+          <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white py-12 text-center text-xs text-slate-500">
+            Aucun modèle ne correspond à votre recherche « {searchQuery} ».
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-6 pb-12 md:grid-cols-2 lg:grid-cols-3">
+            {filteredMotifs.map((spec) => {
+              const finishKey = globalFinish === "auto" ? spec.recommendedFinish : globalFinish;
+              return (
+                <MotifShowcaseCard
+                  key={spec.id}
+                  spec={spec}
+                  finishKey={finishKey}
+                  onInspect={() => setInspectedMotif(spec)}
+                  onUse={() => openInStudio(spec)}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* --- MODALE D'INSPECTION GRAND FORMAT --- */}
@@ -232,12 +291,16 @@ function CollectionsPage() {
                     <div className="flex justify-between">
                       <span className="text-slate-500">Configuration :</span>
                       <strong className="text-slate-900">
-                        {inspectedMotif.recommendedDoubleLeaf ? "2 Battants Symétriques" : "Panneau / Vantail simple"}
+                        {inspectedMotif.recommendedDoubleLeaf
+                          ? "2 Battants Symétriques"
+                          : "Panneau / Vantail simple"}
                       </strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Barrette métal min. :</span>
-                      <strong className="text-emerald-700">{inspectedMotif.minMetalBridgeMm} mm (Compatible Plasma)</strong>
+                      <strong className="text-emerald-700">
+                        {inspectedMotif.minMetalBridgeMm} mm (Compatible Plasma)
+                      </strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Pièces flottantes :</span>
