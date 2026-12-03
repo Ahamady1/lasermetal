@@ -591,6 +591,26 @@ function checkAndConsumeAdminCode(codeInput: string, scope: "platform" | "export
   return true;
 }
 
+type CurrencyCode = "FCFA" | "EUR" | "USD" | "MAD";
+
+const CURRENCY_CONFIG: Record<
+  CurrencyCode,
+  { symbol: string; label: string; defaultSteel: number; defaultCut: number; decimals: number }
+> = {
+  FCFA: { symbol: "FCFA", label: "Franc CFA (XOF)", defaultSteel: 850, defaultCut: 1200, decimals: 0 },
+  EUR: { symbol: "€", label: "Euro (EUR)", defaultSteel: 1.4, defaultCut: 2.0, decimals: 2 },
+  USD: { symbol: "$", label: "Dollar US (USD)", defaultSteel: 1.5, defaultCut: 2.2, decimals: 2 },
+  MAD: { symbol: "DH", label: "Dirham Marocain (MAD)", defaultSteel: 14, defaultCut: 20, decimals: 0 },
+};
+
+function formatMoney(amount: number, currency: CurrencyCode): string {
+  const cfg = CURRENCY_CONFIG[currency];
+  if (cfg.decimals === 0) {
+    return `${Math.round(amount).toLocaleString("fr-FR")} ${cfg.symbol}`;
+  }
+  return `${amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cfg.symbol}`;
+}
+
 type SourceTabId = "image" | "text" | "library" | "custom" | "draw" | "vector_import";
 
 type ProjectSnapshot = {
@@ -619,9 +639,12 @@ type ProjectSnapshot = {
   tileW: number;
   thick: number;
   machineType: "laser" | "plasma";
+  currency?: CurrencyCode;
   steelPricePerKg: number;
   cutPricePerMeter: number;
   workshopName: string;
+  workshopTagline?: string;
+  workshopContact?: string;
   clientName: string;
   metalFinish: "steel" | "corten" | "black" | "gold" | "inox";
 };
@@ -780,10 +803,13 @@ function App() {
   const [thick, setThick] = useState<number>(2);
   const [machineType, setMachineType] = useState<"laser" | "plasma">("laser");
 
-  // --- DEVIS & APERÇU ---
+  // --- DEVIS, DEVISES INTERNATIONALES & IDENTITÉ ATELIER ---
+  const [currency, setCurrency] = useState<CurrencyCode>("FCFA");
   const [steelPricePerKg, setSteelPricePerKg] = useState(850);
   const [cutPricePerMeter, setCutPricePerMeter] = useState(1200);
-  const [workshopName, setWorkshopName] = useState("AHT DESIGN — Atelier Tôlerie & CNC");
+  const [workshopName, setWorkshopName] = useState("AHT DESIGN");
+  const [workshopTagline, setWorkshopTagline] = useState("Atelier Tôlerie Fine, Découpe Laser & Plasma CNC");
+  const [workshopContact, setWorkshopContact] = useState("Rufisque / Dakar, Sénégal · Tél / WhatsApp : +221 77 000 00 00");
   const [clientName, setClientName] = useState("");
 
   const [previewZoom, setPreviewZoom] = useState(1);
@@ -801,6 +827,13 @@ function App() {
     () => savedProjects.find((p) => p.id === activeProjectId) ?? null,
     [savedProjects, activeProjectId],
   );
+
+  function handleCurrencyChange(nextCur: CurrencyCode) {
+    setCurrency(nextCur);
+    const cfg = CURRENCY_CONFIG[nextCur];
+    setSteelPricePerKg(cfg.defaultSteel);
+    setCutPricePerMeter(cfg.defaultCut);
+  }
 
   function buildCurrentSnapshot(): ProjectSnapshot {
     const nextInnerW = Math.max(200, leafW - 2 * margin);
@@ -845,9 +878,12 @@ function App() {
       tileW,
       thick,
       machineType,
+      currency,
       steelPricePerKg,
       cutPricePerMeter,
       workshopName,
+      workshopTagline,
+      workshopContact,
       clientName,
       metalFinish,
     };
@@ -907,9 +943,12 @@ function App() {
     setTileW(s.tileW ?? 300);
     setThick(s.thick ?? 2);
     setMachineType(s.machineType ?? "laser");
+    setCurrency(s.currency ?? "FCFA");
     setSteelPricePerKg(s.steelPricePerKg ?? 850);
     setCutPricePerMeter(s.cutPricePerMeter ?? 1200);
-    setWorkshopName(s.workshopName ?? "AHT DESIGN — Atelier Tôlerie & CNC");
+    setWorkshopName(s.workshopName ?? "AHT DESIGN");
+    setWorkshopTagline(s.workshopTagline ?? "Atelier Tôlerie Fine, Découpe Laser & Plasma CNC");
+    setWorkshopContact(s.workshopContact ?? "Rufisque / Dakar, Sénégal · Tél / WhatsApp : +221 77 000 00 00");
     setClientName(s.clientName ?? "");
     setMetalFinish(s.metalFinish ?? "steel");
     setSource(null);
@@ -1011,9 +1050,12 @@ function App() {
     tileW,
     thick,
     machineType,
+    currency,
     steelPricePerKg,
     cutPricePerMeter,
     workshopName,
+    workshopTagline,
+    workshopContact,
     clientName,
     metalFinish,
   ]);
@@ -1285,8 +1327,8 @@ function App() {
   const totalCutLengthMeters = leftLeafLayout.cutLengthMeters * leafMultiplier;
   const totalContourCount = leftLeafLayout.cuts.length * leafMultiplier;
 
-  const estimatedSteelCost = Math.round(stats.grossWeight * steelPricePerKg);
-  const estimatedCutCost = Math.round(totalCutLengthMeters * cutPricePerMeter);
+  const estimatedSteelCost = stats.grossWeight * steelPricePerKg;
+  const estimatedCutCost = totalCutLengthMeters * cutPricePerMeter;
   const estimatedTotalCost = estimatedSteelCost + estimatedCutCost;
 
   async function handleVectorFileImport(file?: File) {
@@ -2080,6 +2122,7 @@ function App() {
       inox: "Acier Inoxydable brossé",
     };
 
+    const curCfg = CURRENCY_CONFIG[currency];
     const totalPlanW = isDoubleLeaf ? leafW * 2 + centerGapMm : leafW;
     const rightOffset = leafW + centerGapMm;
     const svgPlan = `<?xml version="1.0" encoding="UTF-8"?>
@@ -2100,6 +2143,12 @@ function App() {
   </g>
 </svg>`;
 
+    const monogramLogoSvg = `<svg width="46" height="46" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+      <rect x="2" y="2" width="60" height="60" rx="14" fill="#0f172a" stroke="#ea580c" stroke-width="3"/>
+      <polygon points="32,12 52,32 32,52 12,32" fill="none" stroke="#ea580c" stroke-width="3"/>
+      <text x="32" y="37" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-weight="900" font-size="16" letter-spacing="1">AHT</text>
+    </svg>`;
+
     const today = new Date().toLocaleDateString("fr-FR");
     const ref = `DEV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -2111,9 +2160,11 @@ function App() {
 <style>
   * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
   body { margin: 0; padding: 28px; color: #0f172a; background: #fff; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #ea580c; padding-bottom: 14px; margin-bottom: 18px; }
-  .brand { font-size: 20px; font-weight: 900; color: #0f172a; }
-  .sub { font-size: 12px; color: #475569; margin-top: 3px; }
+  .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #ea580c; padding-bottom: 14px; margin-bottom: 18px; }
+  .brandWrap { display: flex; align-items: center; gap: 12px; }
+  .brand { font-size: 20px; font-weight: 900; color: #0f172a; letter-spacing: 0.02em; }
+  .sub { font-size: 11px; color: #475569; margin-top: 2px; }
+  .contact { font-size: 10px; color: #64748b; margin-top: 2px; }
   .meta { text-align: right; font-size: 12px; line-height: 1.5; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
   .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 12px; }
@@ -2131,14 +2182,19 @@ function App() {
 </head>
 <body>
   <div class="top">
-    <div>
-      <div class="brand">${escapeHtml(workshopName)}</div>
-      <div class="sub">Découpe Laser Fibre & Plasma CNC · Ferronnerie d'Art & Tôlerie Sur Mesure</div>
+    <div class="brandWrap">
+      ${monogramLogoSvg}
+      <div>
+        <div class="brand">${escapeHtml(workshopName)}</div>
+        <div class="sub">${escapeHtml(workshopTagline)}</div>
+        <div class="contact">${escapeHtml(workshopContact)}</div>
+      </div>
     </div>
     <div class="meta">
       <strong>FICHE TECHNIQUE & DEVIS</strong><br/>
       Réf : ${ref}<br/>
-      Date : ${today}
+      Date : ${today}<br/>
+      Devise : <strong>${curCfg.label}</strong>
     </div>
   </div>
 
@@ -2168,25 +2224,25 @@ function App() {
         <th>Désignation</th>
         <th class="right">Quantité / Mesure</th>
         <th class="right">Tarif Unitaire</th>
-        <th class="right">Montant (FCFA)</th>
+        <th class="right">Montant (${curCfg.symbol})</th>
       </tr>
     </thead>
     <tbody>
       <tr>
         <td>Tôle acier épaisseur ${thick} mm (${isDoubleLeaf ? "2 vantaux" : "1 tôle"}, poids net : ${stats.netWeight.toFixed(1)} kg)</td>
         <td class="right">${stats.grossWeight.toFixed(1)} kg (brut)</td>
-        <td class="right">${steelPricePerKg.toLocaleString("fr-FR")} FCFA/kg</td>
-        <td class="right">${estimatedSteelCost.toLocaleString("fr-FR")} FCFA</td>
+        <td class="right">${formatMoney(steelPricePerKg, currency)}/kg</td>
+        <td class="right">${formatMoney(estimatedSteelCost, currency)}</td>
       </tr>
       <tr>
         <td>Découpe ${machineType === "laser" ? "laser fibre" : "plasma CNC"} haute précision (${totalContourCount} contours)</td>
         <td class="right">${totalCutLengthMeters.toFixed(2)} m</td>
-        <td class="right">${cutPricePerMeter.toLocaleString("fr-FR")} FCFA/m</td>
-        <td class="right">${estimatedCutCost.toLocaleString("fr-FR")} FCFA</td>
+        <td class="right">${formatMoney(cutPricePerMeter, currency)}/m</td>
+        <td class="right">${formatMoney(estimatedCutCost, currency)}</td>
       </tr>
       <tr class="total">
         <td colspan="3">TOTAL ESTIMÉ HORS POSE</td>
-        <td class="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
+        <td class="right">${formatMoney(estimatedTotalCost, currency)}</td>
       </tr>
     </tbody>
   </table>
@@ -2707,7 +2763,7 @@ function App() {
             type="button"
             className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-800 transition hover:bg-amber-100"
             onClick={() => navigate({ to: "/collections" })}
-            title="Ouvrir la galerie des modèles complexes et biomimétiques"
+            title="Ouvrir la galerie des 24 modèles complexes et biomimétiques"
           >
             Galerie Prestige ★
           </button>
@@ -3683,48 +3739,116 @@ function App() {
                     <Stat k="Ajourage" v={`${(((stats.grossArea - stats.netArea) / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
                   </div>
 
+                  {/* --- SÉLECTEUR DE DEVISE INTERNATIONALE --- */}
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Paramètres du devis (FCFA)</div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Nom de votre atelier</label>
-                      <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900" value={workshopName} onChange={(e) => setWorkshopName(e.target.value)} />
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">
+                        Devise & Tarifs ({currency})
+                      </span>
+                      <div className="flex gap-1 rounded-lg border border-slate-200 bg-white p-0.5 font-mono text-[11px] font-bold">
+                        {(["FCFA", "EUR", "USD", "MAD"] as CurrencyCode[]).map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => handleCurrencyChange(code)}
+                            className={`rounded-md px-2 py-0.5 transition ${
+                              currency === code ? "bg-orange-600 text-white" : "text-slate-600 hover:text-slate-900"
+                            }`}
+                          >
+                            {code}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Client / Chantier (optionnel)</label>
-                      <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Ex: M. Diallo — Villa Almadies" />
-                    </div>
+
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Acier (FCFA/kg)</label>
-                        <input type="number" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900" value={steelPricePerKg} onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))} />
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Acier ({CURRENCY_CONFIG[currency].symbol}/kg)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900"
+                          value={steelPricePerKg}
+                          onChange={(e) => setSteelPricePerKg(Math.max(0, +e.target.value))}
+                        />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Coupe (FCFA/m)</label>
-                        <input type="number" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900" value={cutPricePerMeter} onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))} />
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          Coupe ({CURRENCY_CONFIG[currency].symbol}/m)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold text-slate-900"
+                          value={cutPricePerMeter}
+                          onChange={(e) => setCutPricePerMeter(Math.max(0, +e.target.value))}
+                        />
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 font-mono">
                       <div className="flex justify-between text-[11px] text-slate-600">
                         <span>Matière ({stats.grossWeight.toFixed(1)} kg) :</span>
-                        <span className="font-semibold text-slate-900">{estimatedSteelCost.toLocaleString("fr-FR")} FCFA</span>
+                        <span className="font-semibold text-slate-900">{formatMoney(estimatedSteelCost, currency)}</span>
                       </div>
                       <div className="mt-1 flex justify-between text-[11px] text-slate-600">
                         <span>Découpe ({totalCutLengthMeters.toFixed(2)} m) :</span>
-                        <span className="font-semibold text-slate-900">{estimatedCutCost.toLocaleString("fr-FR")} FCFA</span>
+                        <span className="font-semibold text-slate-900">{formatMoney(estimatedCutCost, currency)}</span>
                       </div>
                       <div className="mt-2 flex items-center justify-between border-t border-orange-200 pt-2 text-sm font-black text-orange-600">
                         <span>TOTAL ESTIMÉ</span>
-                        <span>{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</span>
+                        <span>{formatMoney(estimatedTotalCost, currency)}</span>
                       </div>
+                    </div>
+                  </div>
+
+                  {/* --- EN-TÊTE ATELIER & CLIENT POUR DEVIS PDF --- */}
+                  <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                      Identité Devis PDF (Logo AHT intégré)
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Nom de l'atelier / marque</label>
+                      <input
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-900"
+                        value={workshopName}
+                        onChange={(e) => setWorkshopName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Spécialité (sous-titre)</label>
+                      <input
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
+                        value={workshopTagline}
+                        onChange={(e) => setWorkshopTagline(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Adresse & Contact (WhatsApp / Email)</label>
+                      <input
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
+                        value={workshopContact}
+                        onChange={(e) => setWorkshopContact(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">Client / Chantier</label>
+                      <input
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-900"
+                        value={clientName}
+                        onChange={(e) => setClientName(e.target.value)}
+                        placeholder="Ex: M. Diallo — Villa Almadies"
+                      />
                     </div>
 
                     <button
-                      className="w-full rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
+                      className="mt-1 w-full rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
                       disabled={!trace}
                       onClick={() => requestProtectedExport("pdf")}
                     >
-                      Générer la fiche devis PDF
+                      Générer la fiche devis PDF ({currency})
                     </button>
                   </div>
                 </div>
@@ -3903,7 +4027,7 @@ function App() {
                 <span className="text-slate-300">•</span>
                 <span>Coupe : <strong className="text-slate-900">{totalCutLengthMeters.toFixed(2)} m</strong></span>
                 <span className="text-slate-300">•</span>
-                <span>Devis : <strong className="text-orange-600">{estimatedTotalCost.toLocaleString("fr-FR")} FCFA</strong></span>
+                <span>Devis : <strong className="text-orange-600">{formatMoney(estimatedTotalCost, currency)}</strong></span>
               </div>
               <span className="hidden text-slate-400 sm:inline">
                 {isDirectDrawActive
