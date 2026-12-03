@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_AUTO_DESIGNS,
@@ -638,6 +638,8 @@ const PROJECTS_LIST_KEY = "lasermetal_saved_projects_v1";
 const ACTIVE_PROJECT_ID_KEY = "lasermetal_active_project_id_v1";
 
 function App() {
+  const navigate = useNavigate();
+
   // --- SÉCURITÉ & CODES D'ACCÈS ---
   const [isUnlocked, setIsUnlocked] = useState(false);
   useEffect(() => {
@@ -2184,7 +2186,7 @@ function App() {
       </tr>
       <tr class="total">
         <td colspan="3">TOTAL ESTIMÉ HORS POSE</td>
-        <td className="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
+        <td class="right">${estimatedTotalCost.toLocaleString("fr-FR")} FCFA</td>
       </tr>
     </tbody>
   </table>
@@ -2702,6 +2704,14 @@ function App() {
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
+            type="button"
+            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-800 transition hover:bg-amber-100"
+            onClick={() => navigate({ to: "/collections" })}
+            title="Ouvrir la galerie des modèles complexes et biomimétiques"
+          >
+            Galerie Prestige ★
+          </button>
+          <button
             className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
             onClick={() => setAdminModalOpen(true)}
             title="Gérer les codes d'accès et de téléchargement"
@@ -2843,7 +2853,7 @@ function App() {
 
                       {importedVectorName && trace && (
                         <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
-                          <div className="font-bold">✓ Tracé vectoriel importé</div>
+                          <div className="font-bold">✓ Tracé vectoriel actif</div>
                           <div className="font-mono text-[11px] text-emerald-800">
                             • Contours extraits : <strong>{trace.polys.length}</strong><br />
                             • Dimensions natives : <strong>{Math.round(trace.w)} × {Math.round(trace.h)}</strong><br />
@@ -3240,7 +3250,7 @@ function App() {
                   {sourceTab === "custom" && (
                     <div className="space-y-2.5">
                       <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700">
-                        14 modèles paramétriques recalculés sur <strong className="text-orange-700">{leafW} × {leafH} mm</strong> {isDoubleLeaf ? "(par vantail)" : ""} sans déformation.
+                        Modèles paramétriques recalculés sur <strong className="text-orange-700">{leafW} × {leafH} mm</strong> {isDoubleLeaf ? "(par vantail)" : ""} sans déformation.
                       </div>
                       <div className="space-y-2">
                         {CUSTOM_AUTO_DESIGNS.map((item) => {
@@ -3871,7 +3881,7 @@ function App() {
                 <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
                   <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
                   <p className="mt-1 text-xs text-slate-600">
-                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong>, importez un <strong className="text-slate-900">DXF / SVG</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong>.
+                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong>, ouvrez la <strong className="text-amber-700">Galerie Prestige ★</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong>.
                   </p>
                 </div>
               </div>
