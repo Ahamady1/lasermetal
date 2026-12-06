@@ -23,7 +23,23 @@ import {
   type Pt,
 } from "@/lib/cad";
 
-import { verifyExportCode, verifyPlatformCode } from "@/lib/access.functions";
+import {
+  STANDARD_SHEETS,
+  buildNestedSheetDXF,
+  computeSheetNesting,
+  recommendedFeedRate,
+  toGCode,
+} from "@/lib/cam";
+
+import {
+  cloudCreateAdminCode,
+  cloudDeleteAdminCode,
+  cloudListAdminCodes,
+  cloudToggleAdminCode,
+  verifyExportCode,
+  verifyPlatformCode,
+  type CloudAdminCode,
+} from "@/lib/access.functions";
 
 function escapeHtml(v: string) {
   return v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -33,7 +49,7 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "LaserMetal Pro — Studio CAO / FAO Découpe Laser & Plasma" },
-      { name: "description", content: "Redressez la perspective, vérifiez la rigidité, dimensionnez en mm et exportez en DXF 1:1." },
+      { name: "description", content: "Redressez la perspective, vérifiez la rigidité, dimensionnez en mm et exportez en DXF 1:1 et G-Code." },
       { name: "theme-color", content: "#0d0d0d" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
@@ -541,58 +557,7 @@ function mirrorPolysHorizontal(polys: Poly[], leafW: number): Poly[] {
   return polys.map((p) => [...p].reverse().map(([x, y]) => [leafW - x, y] as Pt));
 }
 
-type AdminManagedCode = {
-  id: string;
-  code: string;
-  scope: "platform" | "export";
-  label: string;
-  maxUses: number | null;
-  usedCount: number;
-  active: boolean;
-  createdAt: string;
-};
-
-const ADMIN_CODES_STORAGE_KEY = "lasermetal_admin_codes_v1";
 const ADMIN_MASTER_SECRET = "AHT-PRO-2026";
-
-function loadAdminCodes(): AdminManagedCode[] {
-  try {
-    const raw = localStorage.getItem(ADMIN_CODES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as AdminManagedCode[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveAdminCodes(list: AdminManagedCode[]) {
-  try {
-    localStorage.setItem(ADMIN_CODES_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore
-  }
-}
-
-function checkAndConsumeAdminCode(codeInput: string, scope: "platform" | "export", consume: boolean): boolean {
-  const cleaned = codeInput.trim().toUpperCase();
-  if (!cleaned) return false;
-  if (cleaned === ADMIN_MASTER_SECRET) return true;
-
-  const list = loadAdminCodes();
-  const idx = list.findIndex((c) => c.code.toUpperCase() === cleaned && c.scope === scope && c.active);
-  if (idx === -1) return false;
-
-  const entry = list[idx]!;
-  if (entry.maxUses !== null && entry.usedCount >= entry.maxUses) return false;
-
-  if (consume) {
-    const updated = [...list];
-    updated[idx] = { ...entry, usedCount: entry.usedCount + 1 };
-    saveAdminCodes(updated);
-  }
-  return true;
-}
 
 type CurrencyCode = "FCFA" | "EUR" | "USD" | "MAD";
 
@@ -667,43 +632,63 @@ const ACTIVE_PROJECT_ID_KEY = "lasermetal_active_project_id_v1";
 function App() {
   const navigate = useNavigate();
 
-  // --- SÉCURITÉ & CODES D'ACCÈS ---
+  // --- SÉCURITÉ & CODES D'ACCÈS CLOUD SUPABASE ---
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [authChecking, setAuthChecking] = useState(false);
   useEffect(() => {
     const saved = sessionStorage.getItem("lasermetal_code");
     if (!saved) return;
-    if (checkAndConsumeAdminCode(saved, "platform", false)) {
+    if (saved.trim().toUpperCase() === ADMIN_MASTER_SECRET) {
       setIsUnlocked(true);
       return;
     }
     verifyPlatformCode({ data: { code: saved } })
-      .then((r) => { if (r.ok) setIsUnlocked(true); else sessionStorage.removeItem("lasermetal_code"); })
+      .then((r) => {
+        if (r.ok) setIsUnlocked(true);
+        else sessionStorage.removeItem("lasermetal_code");
+      })
       .catch(() => {});
   }, []);
   const [loginCode, setLoginCode] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const [pendingExport, setPendingExport] = useState<"dxf" | "svg" | "pdf" | null>(null);
+  const [pendingExport, setPendingExport] = useState<"dxf" | "svg" | "pdf" | "gcode" | "nested_dxf" | null>(null);
   const [exportCodeInput, setExportCodeInput] = useState("");
   const [exportCodeError, setExportCodeError] = useState<string | null>(null);
   const [rememberExportSession, setRememberExportSession] = useState(true);
   const [verifiedExportCode, setVerifiedExportCode] = useState<string | null>(null);
 
-  // --- PANNEAU ADMIN CODES INTÉGRÉ ---
+  // --- PANNEAU ADMIN CODES CLOUD (SUPABASE) ---
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminAuthed, setAdminAuthed] = useState(false);
+  const [adminMasterKey, setAdminMasterKey] = useState("");
   const [adminMasterInput, setAdminMasterInput] = useState("");
   const [adminMasterError, setAdminMasterError] = useState<string | null>(null);
-  const [adminCodes, setAdminCodes] = useState<AdminManagedCode[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminCodes, setAdminCodes] = useState<CloudAdminCode[]>([]);
   const [newCodeScope, setNewCodeScope] = useState<"platform" | "export">("export");
   const [newCodeLabel, setNewCodeLabel] = useState("");
   const [newCodeCustomValue, setNewCodeCustomValue] = useState("");
   const [newCodeMaxUses, setNewCodeMaxUses] = useState<number>(3);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
 
+  async function refreshCloudCodes(master: string) {
+    setAdminLoading(true);
+    setAdminMasterError(null);
+    try {
+      const list = await cloudListAdminCodes(master);
+      setAdminCodes(list);
+    } catch {
+      setAdminMasterError("Impossible de charger les codes depuis Supabase.");
+    }
+    setAdminLoading(false);
+  }
+
   useEffect(() => {
-    setAdminCodes(loadAdminCodes());
-  }, [adminModalOpen]);
+    if (adminModalOpen && adminAuthed && adminMasterKey) {
+      refreshCloudCodes(adminMasterKey);
+    }
+  }, [adminModalOpen, adminAuthed, adminMasterKey]);
 
   // --- NAVIGATION DU STUDIO & TIROIR MOBILE ---
   const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
@@ -794,7 +779,7 @@ function App() {
 
   const [trace, setTrace] = useState<{ polys: Poly[]; w: number; h: number } | null>(null);
 
-  // --- ÉTATS TÔLERIE, PORTAIL 2 BATTANTS & MACHINE ---
+  // --- ÉTATS TÔLERIE, PORTAIL 2 BATTANTS, NESTING & CNC ---
   const [preset, setPreset] = useState("p1");
   const [w, setW] = useState(900);
   const [h, setH] = useState(2100);
@@ -808,6 +793,11 @@ function App() {
   const [tileW, setTileW] = useState(300);
   const [thick, setThick] = useState<number>(2);
   const [machineType, setMachineType] = useState<"laser" | "plasma">("laser");
+
+  // --- ÉTATS IMBRICATION (NESTING SUR FEUILLES STANDARDS) ---
+  const [stdSheetId, setStdSheetId] = useState<string>("s_2500_1250");
+  const [nestQuantity, setNestQuantity] = useState<number>(2);
+  const [nestKerfMm, setNestKerfMm] = useState<number>(8);
 
   // --- DEVIS, DEVISES INTERNATIONALES & IDENTITÉ ATELIER ---
   const [currency, setCurrency] = useState<CurrencyCode>("FCFA");
@@ -1325,6 +1315,33 @@ function App() {
     [isDoubleLeaf, leftLeafLayout.bridgePolys, leafW],
   );
 
+  // --- CALCUL D'IMBRICATION SUR FEUILLE STANDARD ---
+  const selectedStdSheet = useMemo(
+    () => STANDARD_SHEETS.find((s) => s.id === stdSheetId) ?? STANDARD_SHEETS[1]!,
+    [stdSheetId],
+  );
+
+  const effectiveNestQty = isDoubleLeaf ? Math.max(2, nestQuantity) : Math.max(1, nestQuantity);
+
+  const nestingResult = useMemo(
+    () =>
+      computeSheetNesting(
+        leafW,
+        leftLeafLayout.totalH,
+        effectiveNestQty,
+        selectedStdSheet.w,
+        selectedStdSheet.h,
+        nestKerfMm,
+        10,
+      ),
+    [leafW, leftLeafLayout.totalH, effectiveNestQty, selectedStdSheet, nestKerfMm],
+  );
+
+  const feedRateRecommended = useMemo(
+    () => recommendedFeedRate(machineType, thick),
+    [machineType, thick],
+  );
+
   const leafMultiplier = isDoubleLeaf ? 2 : 1;
   const singleStats = sheetStats(leafW, leafH, thick, leftLeafLayout.cutoutAreaM2);
   const stats = {
@@ -1794,55 +1811,70 @@ function App() {
     setTrace(null);
   }
 
-  function handleAdminUnlock(e: React.FormEvent) {
+  async function handleAdminUnlock(e: React.FormEvent) {
     e.preventDefault();
-    if (adminMasterInput.trim().toUpperCase() === ADMIN_MASTER_SECRET) {
+    const cleaned = adminMasterInput.trim().toUpperCase();
+    if (cleaned === ADMIN_MASTER_SECRET) {
       setAdminAuthed(true);
+      setAdminMasterKey(cleaned);
       setAdminMasterError(null);
       setAdminMasterInput("");
-      setAdminCodes(loadAdminCodes());
+      await refreshCloudCodes(cleaned);
     } else {
       setAdminMasterError("Code maître administrateur incorrect.");
     }
   }
 
-  function createNewAdminCode(e: React.FormEvent) {
+  async function createNewAdminCode(e: React.FormEvent) {
     e.preventDefault();
+    if (!adminMasterKey) return;
     const randomPart = Math.random().toString(36).substring(2, 7).toUpperCase();
     const prefix = newCodeScope === "platform" ? "AHT-ACC" : "AHT-DXF";
     const finalCode = (newCodeCustomValue.trim() || `${prefix}-${randomPart}`).toUpperCase();
 
-    const entry: AdminManagedCode = {
-      id: `code_${Date.now()}`,
-      code: finalCode,
-      scope: newCodeScope,
-      label: newCodeLabel.trim() || (newCodeScope === "platform" ? "Accès Atelier / Client" : "Pack Téléchargement DXF"),
-      maxUses: newCodeMaxUses > 0 ? newCodeMaxUses : null,
-      usedCount: 0,
-      active: true,
-      createdAt: new Date().toLocaleDateString("fr-FR"),
-    };
-
-    const updated = [entry, ...adminCodes];
-    setAdminCodes(updated);
-    saveAdminCodes(updated);
-    setNewCodeLabel("");
-    setNewCodeCustomValue("");
+    setAdminLoading(true);
+    setAdminMasterError(null);
+    try {
+      await cloudCreateAdminCode(adminMasterKey, {
+        code: finalCode,
+        scope: newCodeScope,
+        label: newCodeLabel.trim() || (newCodeScope === "platform" ? "Accès Atelier / Client" : "Pack Téléchargement DXF / CNC"),
+        maxUses: newCodeMaxUses > 0 ? newCodeMaxUses : null,
+      });
+      setNewCodeLabel("");
+      setNewCodeCustomValue("");
+      await refreshCloudCodes(adminMasterKey);
+    } catch {
+      setAdminMasterError("Erreur lors de la création du code dans Supabase (vérifiez qu'il n'existe pas déjà).");
+    }
+    setAdminLoading(false);
   }
 
-  function toggleAdminCodeActive(id: string) {
-    const updated = adminCodes.map((c) => (c.id === id ? { ...c, active: !c.active } : c));
-    setAdminCodes(updated);
-    saveAdminCodes(updated);
+  async function toggleAdminCodeActive(id: string) {
+    if (!adminMasterKey) return;
+    setAdminLoading(true);
+    try {
+      await cloudToggleAdminCode(adminMasterKey, id);
+      await refreshCloudCodes(adminMasterKey);
+    } catch {
+      setAdminMasterError("Erreur de mise à jour du statut.");
+    }
+    setAdminLoading(false);
   }
 
-  function deleteAdminCode(id: string) {
-    const updated = adminCodes.filter((c) => c.id !== id);
-    setAdminCodes(updated);
-    saveAdminCodes(updated);
+  async function deleteAdminCode(id: string) {
+    if (!adminMasterKey) return;
+    setAdminLoading(true);
+    try {
+      await cloudDeleteAdminCode(adminMasterKey, id);
+      await refreshCloudCodes(adminMasterKey);
+    } catch {
+      setAdminMasterError("Erreur de suppression du code.");
+    }
+    setAdminLoading(false);
   }
 
-  function copyCodeText(entry: AdminManagedCode) {
+  function copyCodeText(entry: CloudAdminCode) {
     navigator.clipboard?.writeText(entry.code);
     setCopiedCodeId(entry.id);
     setTimeout(() => setCopiedCodeId(null), 1500);
@@ -1851,21 +1883,17 @@ function App() {
   async function handlePlatformLogin(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = loginCode.trim().toUpperCase();
-    if (checkAndConsumeAdminCode(cleaned, "platform", true)) {
-      sessionStorage.setItem("lasermetal_code", cleaned);
-      setIsUnlocked(true);
-      setLoginError(null);
-      setLoginCode("");
-      return;
-    }
+    setAuthChecking(true);
+    setLoginError(null);
     const r = await verifyPlatformCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
+    setAuthChecking(false);
     if (r.ok) {
       sessionStorage.setItem("lasermetal_code", cleaned);
       setIsUnlocked(true);
       setLoginError(null);
       setLoginCode("");
     } else {
-      setLoginError("Code d'accès invalide ou quota épuisé. Contactez l'administrateur AHT Design.");
+      setLoginError("Code d'accès invalide, suspendu ou quota épuisé. Contactez AHT Design.");
     }
   }
 
@@ -1876,7 +1904,7 @@ function App() {
     setLoginCode("");
   }
 
-  function executeExport(target: "dxf" | "svg" | "pdf") {
+  function executeExport(target: "dxf" | "svg" | "pdf" | "gcode" | "nested_dxf") {
     if (target === "dxf") {
       if (isDoubleLeaf) {
         download(
@@ -1916,6 +1944,52 @@ function App() {
           "application/dxf",
         );
       }
+    } else if (target === "gcode") {
+      if (isDoubleLeaf) {
+        download(
+          `${name}_Vantail_Gauche.nc`,
+          toGCode(leftLeafLayout.outer, leftLeafLayout.cuts, {
+            machineType,
+            thicknessMm: thick,
+            totalH: leftLeafLayout.totalH,
+          }),
+          "text/plain",
+        );
+        setTimeout(() => {
+          download(
+            `${name}_Vantail_Droit.nc`,
+            toGCode(leftLeafLayout.outer, rightLeafCuts, {
+              machineType,
+              thicknessMm: thick,
+              totalH: leftLeafLayout.totalH,
+            }),
+            "text/plain",
+          );
+        }, 300);
+      } else {
+        download(
+          `${name}.nc`,
+          toGCode(leftLeafLayout.outer, leftLeafLayout.cuts, {
+            machineType,
+            thicknessMm: thick,
+            totalH: leftLeafLayout.totalH,
+          }),
+          "text/plain",
+        );
+      }
+    } else if (target === "nested_dxf") {
+      const dxfNested = buildNestedSheetDXF(
+        nestingResult,
+        leftLeafLayout.outer,
+        leftLeafLayout.cuts,
+        leafW,
+        leftLeafLayout.totalH,
+      );
+      download(
+        `Calepinage_${selectedStdSheet.w}x${selectedStdSheet.h}_${name}.dxf`,
+        dxfNested,
+        "application/dxf",
+      );
     } else if (target === "svg") {
       if (isDoubleLeaf) {
         download(
@@ -1942,7 +2016,7 @@ function App() {
     }
   }
 
-  function requestProtectedExport(type: "dxf" | "svg" | "pdf") {
+  function requestProtectedExport(type: "dxf" | "svg" | "pdf" | "gcode" | "nested_dxf") {
     if (!trace) return;
     if (verifiedExportCode) {
       executeExport(type);
@@ -1956,22 +2030,12 @@ function App() {
   async function confirmProtectedExport(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = exportCodeInput.trim().toUpperCase();
-
-    if (checkAndConsumeAdminCode(cleaned, "export", true)) {
-      if (rememberExportSession) {
-        setVerifiedExportCode(cleaned);
-      }
-      const target = pendingExport;
-      setPendingExport(null);
-      setExportCodeInput("");
-      setExportCodeError(null);
-      if (target) executeExport(target);
-      return;
-    }
-
+    setAuthChecking(true);
     const r = await verifyExportCode({ data: { code: cleaned } }).catch(() => ({ ok: false }));
+    setAuthChecking(false);
+
     if (!r.ok) {
-      setExportCodeError("Code de téléchargement incorrect ou quota épuisé.");
+      setExportCodeError("Code de téléchargement incorrect, suspendu ou quota épuisé.");
       return;
     }
     if (rememberExportSession) {
@@ -2369,7 +2433,7 @@ function App() {
                   lightBackdrop ? "text-slate-600" : "text-zinc-400"
                 }`}
               >
-                Code d'accès atelier
+                Code d'accès atelier (Cloud)
               </label>
               <input
                 type="password"
@@ -2391,9 +2455,10 @@ function App() {
             )}
             <button
               type="submit"
-              className="w-full rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 py-3.5 text-sm font-black text-white shadow-lg shadow-orange-600/25 transition hover:brightness-110 active:scale-[0.99]"
+              disabled={authChecking}
+              className="w-full rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 py-3.5 text-sm font-black text-white shadow-lg shadow-orange-600/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
             >
-              Ouvrir le studio CNC
+              {authChecking ? "Vérification Cloud…" : "Ouvrir le studio CNC"}
             </button>
           </form>
 
@@ -2403,7 +2468,7 @@ function App() {
             }`}
           >
             <span>AHT DESIGN</span>
-            <span>EXPORT DXF 1:1 · MM</span>
+            <span>DXF 1:1 · NESTING · G-CODE</span>
           </div>
         </div>
       </div>
@@ -2412,17 +2477,22 @@ function App() {
 
   return (
     <div className={`flex h-screen flex-col overflow-hidden font-sans transition-colors ${lightBackdrop ? "bg-slate-100 text-slate-900" : "bg-[#0d0d0d] text-white"}`}>
-      {/* --- FENÊTRE MODALE : PANNEAU ADMIN CODES --- */}
+      {/* --- FENÊTRE MODALE : PANNEAU ADMIN CODES CLOUD (SUPABASE) --- */}
       {adminModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-sm">
           <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h2 className="text-sm font-black uppercase tracking-wider text-slate-900">
-                  Administration des Codes d'Accès & Export
-                </h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-black uppercase tracking-wider text-slate-900">
+                    Administration Cloud des Codes (Supabase)
+                  </h2>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                    Synchronisé
+                  </span>
+                </div>
                 <p className="font-mono text-[11px] text-slate-500">
-                  Générez et contrôlez vos codes clients et partenaires directement depuis le studio
+                  Vos codes sont actifs immédiatement sur tous les smartphones Android et PC Windows
                 </p>
               </div>
               <button
@@ -2456,7 +2526,7 @@ function App() {
                   type="submit"
                   className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-orange-600"
                 >
-                  Déverrouiller le panneau Admin
+                  Déverrouiller le panneau Cloud
                 </button>
               </form>
             ) : (
@@ -2469,7 +2539,7 @@ function App() {
                       onChange={(e) => setNewCodeScope(e.target.value as "platform" | "export")}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-900"
                     >
-                      <option value="export">Export DXF / PDF</option>
+                      <option value="export">Export DXF / G-Code</option>
                       <option value="platform">Accès Plateforme</option>
                     </select>
                   </div>
@@ -2507,21 +2577,28 @@ function App() {
                   <div className="sm:col-span-12">
                     <button
                       type="submit"
-                      className="w-full rounded-xl bg-orange-600 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-500"
+                      disabled={adminLoading}
+                      className="w-full rounded-xl bg-orange-600 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-500 disabled:opacity-50"
                     >
-                      + Générer un nouveau code
+                      {adminLoading ? "Synchronisation Supabase…" : "+ Générer et publier le code dans le Cloud"}
                     </button>
                   </div>
                 </form>
 
+                {adminMasterError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {adminMasterError}
+                  </p>
+                )}
+
                 <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                   {adminCodes.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500">
-                      Aucun code personnalisé généré pour le moment.
+                      Aucun code Cloud enregistré pour le moment.
                     </p>
                   ) : (
                     adminCodes.map((item) => {
-                      const exhausted = item.maxUses !== null && item.usedCount >= item.maxUses;
+                      const exhausted = item.max_uses !== null && item.used_count >= item.max_uses;
                       return (
                         <div
                           key={item.id}
@@ -2541,15 +2618,15 @@ function App() {
                                     : "bg-orange-100 text-orange-800"
                                 }`}
                               >
-                                {item.scope === "platform" ? "Accès Studio" : "Export DXF"}
+                                {item.scope === "platform" ? "Accès Studio" : "Export DXF / G-Code"}
                               </span>
                             </div>
                             <div className="mt-0.5 font-mono text-[10px] text-slate-500">
                               {item.label} · Utilisations :{" "}
                               <strong>
-                                {item.usedCount} / {item.maxUses === null ? "∞" : item.maxUses}
+                                {item.used_count} / {item.max_uses === null ? "∞" : item.max_uses}
                               </strong>{" "}
-                              · Créé le {item.createdAt}
+                              · {new Date(item.created_at).toLocaleDateString("fr-FR")}
                             </div>
                           </div>
 
@@ -2563,6 +2640,7 @@ function App() {
                             </button>
                             <button
                               type="button"
+                              disabled={adminLoading}
                               onClick={() => toggleAdminCodeActive(item.id)}
                               className={`rounded-lg px-2.5 py-1 font-bold ${
                                 item.active
@@ -2574,6 +2652,7 @@ function App() {
                             </button>
                             <button
                               type="button"
+                              disabled={adminLoading}
                               onClick={() => deleteAdminCode(item.id)}
                               className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-red-600 hover:bg-red-100"
                               title="Supprimer ce code"
@@ -2735,7 +2814,7 @@ function App() {
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <span className="font-mono text-xs font-bold uppercase tracking-wider text-orange-600">
-                Validation Export {pendingExport.toUpperCase()}
+                Validation Export {pendingExport === "gcode" ? "G-CODE (.NC)" : pendingExport === "nested_dxf" ? "DXF IMBRIQUÉ" : pendingExport.toUpperCase()}
               </span>
               <button
                 type="button"
@@ -2747,15 +2826,7 @@ function App() {
             </div>
 
             <p className="mb-4 text-xs leading-relaxed text-slate-600">
-              {isDoubleLeaf && pendingExport !== "pdf" ? (
-                <>
-                  Mode <strong className="text-orange-600">Portail 2 Battants</strong> : 2 fichiers {pendingExport.toUpperCase()} symétriques (Vantail Gauche + Vantail Droit) seront téléchargés. Saisissez votre code :
-                </>
-              ) : (
-                <>
-                  Saisissez votre <strong className="text-slate-900">code de téléchargement</strong> pour générer le fichier {pendingExport.toUpperCase()} à l'échelle 1:1 :
-                </>
-              )}
+              Saisissez votre <strong className="text-slate-900">code de téléchargement Cloud</strong> pour générer le fichier prêt pour machine CNC :
             </p>
 
             <form onSubmit={confirmProtectedExport} className="space-y-3.5">
@@ -2791,9 +2862,10 @@ function App() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-orange-600 py-2 text-xs font-bold text-white hover:bg-orange-500"
+                  disabled={authChecking}
+                  className="rounded-xl bg-orange-600 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
                 >
-                  Télécharger
+                  {authChecking ? "Validation…" : "Télécharger"}
                 </button>
               </div>
             </form>
@@ -2854,14 +2926,14 @@ function App() {
           </span>
           <span className="opacity-40">|</span>
           <span>
-            Poids net : <strong className={lightBackdrop ? "text-orange-600" : "text-amber-400"}>{stats.netWeight.toFixed(1)} kg</strong>
+            Avance : <strong className={lightBackdrop ? "text-orange-600" : "text-amber-400"}>F{feedRateRecommended}</strong>
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
-            className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-black transition sm:px-3 sm:text-xs ${
+            className={`rounded-xl border px-2 py-1.5 text-[11px] font-black transition sm:px-3 sm:text-xs ${
               lightBackdrop
                 ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                 : "border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
@@ -2891,7 +2963,7 @@ function App() {
             Projets ({savedProjects.length})
           </button>
           <button
-            className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 sm:text-xs ${
+            className={`rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 sm:text-xs ${
               lightBackdrop
                 ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 : "border-white/15 bg-white/10 text-white hover:bg-white/20"
@@ -2902,11 +2974,22 @@ function App() {
             PDF
           </button>
           <button
-            className="rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 py-1.5 text-[11px] font-black text-white shadow-sm transition hover:brightness-110 disabled:opacity-40 sm:px-3.5 sm:text-xs"
+            className={`rounded-xl border px-2 py-1.5 font-mono text-[11px] font-bold transition disabled:opacity-40 sm:text-xs ${
+              lightBackdrop
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+            }`}
+            disabled={!trace}
+            onClick={() => requestProtectedExport("gcode")}
+          >
+            G-Code
+          </button>
+          <button
+            className="rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-2.5 py-1.5 text-[11px] font-black text-white shadow-sm transition hover:brightness-110 disabled:opacity-40 sm:px-3.5 sm:text-xs"
             disabled={!trace}
             onClick={() => requestProtectedExport("dxf")}
           >
-            {isDoubleLeaf ? "2 DXF" : "DXF 1:1"}
+            {isDoubleLeaf ? "2 DXF" : "DXF"}
           </button>
           <button
             className={`hidden rounded-xl border px-2.5 py-1.5 text-xs font-medium transition sm:inline-block ${
@@ -2951,18 +3034,30 @@ function App() {
                 {studioStep === "motif"
                   ? "1. Choisir / Créer un Motif"
                   : studioStep === "sheet"
-                    ? "2. Dimensions Tôle & CNC"
+                    ? "2. Tôle, Imbrication & G-Code"
                     : "3. Chiffrage & Devis PDF"}
               </span>
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(false)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-                  lightBackdrop ? "bg-slate-900 text-white" : "bg-white/15 text-white"
-                }`}
-              >
-                Voir le Plan ✕
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setAdminModalOpen(true);
+                  }}
+                  className="rounded-lg bg-orange-600 px-2 py-1 text-[11px] font-bold text-white"
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    lightBackdrop ? "bg-slate-900 text-white" : "bg-white/15 text-white"
+                  }`}
+                >
+                  Plan ✕
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-slate-100/80 p-1.5">
@@ -3600,6 +3695,112 @@ function App() {
 
               {studioStep === "sheet" && (
                 <div className="space-y-4 text-xs">
+                  {/* --- MODULE IMBRICATION SUR FEUILLE STANDARD (NESTING) --- */}
+                  <div className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-blue-800">
+                        Imbrication Tôle Standard (Nesting)
+                      </span>
+                      <span className="rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                        FAO
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-700">Format feuille brute du commerce</label>
+                      <select
+                        value={stdSheetId}
+                        onChange={(e) => setStdSheetId(e.target.value)}
+                        className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 font-bold text-slate-900"
+                      >
+                        {STANDARD_SHEETS.map((s) => (
+                          <option key={s.id} value={s.id}>{s.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-medium text-slate-600">Nb panneaux à produire</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={effectiveNestQty}
+                          onChange={(e) => setNestQuantity(Math.max(1, +e.target.value))}
+                          className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1 font-mono font-bold text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-medium text-slate-600">Jeu coupe / kerf (mm)</label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={30}
+                          value={nestKerfMm}
+                          onChange={(e) => setNestKerfMm(Math.max(2, +e.target.value))}
+                          className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1 font-mono font-bold text-slate-900"
+                        />
+                      </div>
+                    </div>
+
+                    {nestingResult.panelsPerSheet === 0 ? (
+                      <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-700">
+                        Ce vantail ({leafW}×{leftLeafLayout.totalH} mm) dépasse la feuille {selectedStdSheet.w}×{selectedStdSheet.h} mm. Choisissez un format plus grand.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 rounded-lg border border-blue-200 bg-white p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
+                          <span>Capacité : <strong className="text-blue-700">{nestingResult.panelsPerSheet} / feuille</strong></span>
+                          <span>Feuilles : <strong>{nestingResult.sheetsNeeded}</strong></span>
+                          <span>Chute : <strong className="text-orange-600">{nestingResult.scrapPct.toFixed(0)}%</strong></span>
+                        </div>
+
+                        {/* Mini-aperçu visuel du calepinage */}
+                        <svg
+                          viewBox={`0 0 ${nestingResult.sheetW} ${nestingResult.sheetH}`}
+                          className="h-24 w-full rounded border border-slate-300 bg-slate-900"
+                        >
+                          <rect x={0} y={0} width={nestingResult.sheetW} height={nestingResult.sheetH} fill="#1e293b" />
+                          {nestingResult.placedOnFirstSheet.map((p, idx) => (
+                            <g key={idx}>
+                              <rect
+                                x={p.x}
+                                y={p.y}
+                                width={p.w}
+                                height={p.h}
+                                fill="rgba(234,88,12,0.35)"
+                                stroke="#f97316"
+                                strokeWidth={12}
+                              />
+                              <text
+                                x={p.x + p.w / 2}
+                                y={p.y + p.h / 2}
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                fill="#ffffff"
+                                fontSize={Math.min(p.w, p.h) * 0.28}
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                              >
+                                {p.label}{p.rotated ? " ↻" : ""}
+                              </text>
+                            </g>
+                          ))}
+                        </svg>
+
+                        <button
+                          type="button"
+                          disabled={!trace}
+                          onClick={() => requestProtectedExport("nested_dxf")}
+                          className="w-full rounded-lg bg-blue-600 py-1.5 text-[11px] font-bold text-white hover:bg-blue-500 disabled:opacity-40"
+                        >
+                          Télécharger le DXF Imbriqué ({nestingResult.placedOnFirstSheet.length} panneau{nestingResult.placedOnFirstSheet.length > 1 ? "x" : ""})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-2.5 rounded-xl border border-orange-200 bg-orange-50/70 p-3.5">
                     <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-700">
                       Configuration des vantaux
@@ -3753,14 +3954,43 @@ function App() {
                     )}
                   </div>
 
-                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                    <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-600">Placement & Découpe</div>
+                  {/* --- PARAMÈTRES CNC & EXPORT G-CODE DIRECT --- */}
+                  <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                        Usinage CNC & G-Code (.nc)
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-emerald-700">
+                        Avance F{feedRateRecommended} mm/min
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Procédé CNC</label>
+                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-1">
+                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "laser" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("laser")}>Laser</button>
+                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "plasma" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Épaisseur acier</label>
+                        <select
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-bold text-slate-900"
+                          value={thick}
+                          onChange={(e) => setThick(+e.target.value)}
+                        >
+                          {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="mb-1 block text-[11px] font-medium text-slate-600">Ajustement sur la tôle</label>
-                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
-                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "fit" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("fit")}>Proportionnel</button>
-                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "stretch" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("stretch")}>Remplir</button>
-                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "tile" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`} onClick={() => setMode("tile")}>Mosaïque</button>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-white p-1">
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "fit" ? "bg-slate-900 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMode("fit")}>Proportionnel</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "stretch" ? "bg-slate-900 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMode("stretch")}>Remplir</button>
+                        <button className={`rounded-md py-1.5 text-[11px] font-bold ${mode === "tile" ? "bg-slate-900 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMode("tile")}>Mosaïque</button>
                       </div>
                     </div>
 
@@ -3777,25 +4007,14 @@ function App() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Procédé CNC</label>
-                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
-                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "laser" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("laser")}>Laser</button>
-                          <button className={`rounded-md py-1.5 text-[11px] font-bold ${machineType === "plasma" ? "bg-orange-600 text-white shadow-xs" : "text-slate-600"}`} onClick={() => setMachineType("plasma")}>Plasma</button>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-600">Épaisseur acier</label>
-                        <select
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono font-bold text-slate-900"
-                          value={thick}
-                          onChange={(e) => setThick(+e.target.value)}
-                        >
-                          {THICKNESSES.map((t) => <option key={t} value={t}>{t} mm</option>)}
-                        </select>
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={!trace}
+                      onClick={() => requestProtectedExport("gcode")}
+                      className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      Exporter le programme G-Code (.nc)
+                    </button>
                   </div>
                 </div>
               )}
@@ -3806,7 +4025,7 @@ function App() {
                     <Stat k="Poids brut" v={`${stats.grossWeight.toFixed(1)} kg`} />
                     <Stat k="Poids net" v={`${stats.netWeight.toFixed(1)} kg`} hi />
                     <Stat k="Longueur coupe" v={`${totalCutLengthMeters.toFixed(2)} m`} />
-                    <Stat k="Ajourage" v={`${(((stats.grossArea - stats.netArea) / Math.max(0.0001, stats.grossArea)) * 100).toFixed(0)} %`} />
+                    <Stat k="Feuilles req." v={`${nestingResult.sheetsNeeded} (${selectedStdSheet.w}×${selectedStdSheet.h})`} />
                   </div>
 
                   {/* --- SÉLECTEUR DE DEVISE INTERNATIONALE --- */}
@@ -4105,7 +4324,7 @@ function App() {
                   Devis : <strong className={lightBackdrop ? "text-orange-600" : "text-amber-400"}>{formatMoney(estimatedTotalCost, currency)}</strong>
                 </span>
               </div>
-              <span className="hidden opacity-60 sm:inline">1:1 · MM</span>
+              <span className="hidden opacity-60 sm:inline">1:1 · F{feedRateRecommended}</span>
             </div>
           </div>
         </main>
