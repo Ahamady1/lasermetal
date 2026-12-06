@@ -1,0 +1,18 @@
+{
+  "name": "LaserMetal Pro — Studio CAO / FAO",
+  "short_name": "LaserMetal Pro",
+  "description": "Studio de découpe laser fibre & plasma CNC, 24 modèles exclusifs et export DXF 1:1.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
