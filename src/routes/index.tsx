@@ -34,6 +34,9 @@ export const Route = createFileRoute("/")({
     meta: [
       { title: "LaserMetal Pro — Studio CAO / FAO Découpe Laser & Plasma" },
       { name: "description", content: "Redressez la perspective, vérifiez la rigidité, dimensionnez en mm et exportez en DXF 1:1." },
+      { name: "theme-color", content: "#0d0d0d" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
     ],
   }),
   component: App,
@@ -701,13 +704,15 @@ function App() {
     setAdminCodes(loadAdminCodes());
   }, [adminModalOpen]);
 
-  // --- NAVIGATION DU STUDIO ---
+  // --- NAVIGATION DU STUDIO & TIROIR MOBILE ---
   const [studioStep, setStudioStep] = useState<"motif" | "sheet" | "quote">("motif");
   const [sourceTab, setSourceTab] = useState<SourceTabId>("custom");
   const [activeCustomId, setActiveCustomId] = useState<CustomAutoDesignId | null>(null);
   const [activeLibraryId, setActiveLibraryId] = useState<LibraryMotifId | null>(null);
   const [importedVectorName, setImportedVectorName] = useState<string | null>(null);
   const [clientShowcaseMode, setClientShowcaseMode] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileActiveNav, setMobileActiveNav] = useState<"studio" | "sheet" | "create" | "quote" | "projects">("studio");
 
   // --- LARGEUR REDIMENSIONNABLE DU PANNEAU GAUCHE ---
   const [sidebarWidth, setSidebarWidth] = useState(460);
@@ -815,8 +820,8 @@ function App() {
   const [previewZoom, setPreviewZoom] = useState(1);
   const [panOffset, setPanOffset] = useState<Pt>([0, 0]);
   const [highlightFragile, setHighlightFragile] = useState(true);
-  const [metalFinish, setMetalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox">("steel");
-  const [lightBackdrop, setLightBackdrop] = useState(true);
+  const [metalFinish, setMetalFinish] = useState<"steel" | "corten" | "black" | "gold" | "inox">("corten");
+  const [lightBackdrop, setLightBackdrop] = useState(false);
 
   const leafW = isDoubleLeaf ? Math.max(250, Math.round((w - centerGapMm) / 2)) : w;
   const leafH = h;
@@ -950,7 +955,7 @@ function App() {
     setWorkshopTagline(s.workshopTagline ?? "Atelier Tôlerie Fine, Découpe Laser & Plasma CNC");
     setWorkshopContact(s.workshopContact ?? "Rufisque / Dakar, Sénégal · Tél / WhatsApp : +221 77 000 00 00");
     setClientName(s.clientName ?? "");
-    setMetalFinish(s.metalFinish ?? "steel");
+    setMetalFinish(s.metalFinish ?? "corten");
     setSource(null);
     setRectified(null);
   }
@@ -1349,6 +1354,7 @@ function App() {
       setImportedVectorName(file.name);
       setMode("fit");
       setTrace(parsed);
+      setMobileDrawerOpen(false);
     } catch {
       setErr("Erreur lors de la lecture du fichier DXF / SVG.");
     }
@@ -2063,6 +2069,7 @@ function App() {
         blurradius: 0,
       });
       setTrace({ polys: tracedataToPolys(td), w: c.width, h: c.height });
+      setMobileDrawerOpen(false);
     } catch { setErr("Échec de la vectorisation."); }
     setBusy(null);
   }
@@ -2078,6 +2085,7 @@ function App() {
       return;
     }
     setTrace(res);
+    setMobileDrawerOpen(false);
   }
 
   function applyLibraryMotif(type: LibraryMotifId) {
@@ -2086,6 +2094,7 @@ function App() {
     setImportedVectorName(null);
     setErr(null);
     setTrace(generateLibraryMotif(type));
+    setMobileDrawerOpen(false);
   }
 
   function applyCustomSizedMotif(id: CustomAutoDesignId) {
@@ -2095,6 +2104,7 @@ function App() {
     setActiveCustomId(id);
     setMode("fit");
     setTrace(generateCustomSizedMotif(id, innerDrawW, innerDrawH, { kickplateMm }));
+    setMobileDrawerOpen(false);
   }
 
   function pickPreset(id: string) {
@@ -2262,6 +2272,27 @@ function App() {
     }
   }
 
+  function handleMobileNavSelect(tab: "studio" | "sheet" | "create" | "quote" | "projects") {
+    setMobileActiveNav(tab);
+    if (tab === "studio") {
+      setStudioStep("motif");
+      setMobileDrawerOpen(true);
+    } else if (tab === "sheet") {
+      setStudioStep("sheet");
+      setMobileDrawerOpen(true);
+    } else if (tab === "create") {
+      setStudioStep("motif");
+      setSourceTab("draw");
+      setMobileDrawerOpen(false);
+    } else if (tab === "quote") {
+      setStudioStep("quote");
+      setMobileDrawerOpen(true);
+    } else if (tab === "projects") {
+      setMobileDrawerOpen(false);
+      setProjectsModalOpen(true);
+    }
+  }
+
   const name = `lasermetal_${w}x${h}`;
   const groups = [...new Set(PRESETS.map((p) => p.group))];
 
@@ -2284,32 +2315,32 @@ function App() {
 
   if (!isUnlocked) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-slate-100 via-orange-50/40 to-slate-200 p-4 font-sans text-slate-900">
-        <div className="pointer-events-none absolute -top-28 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-400/20 blur-3xl" />
-        <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0d0d0d] p-4 font-sans text-white">
+        <div className="pointer-events-none absolute -top-28 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
+        <div className="relative w-full max-w-md rounded-3xl border border-white/10 bg-zinc-900/95 p-8 shadow-2xl">
           <div className="mb-6 flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-orange-200 bg-orange-50 shadow-sm">
-              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-orange-600 shadow-[0_0_12px_rgba(234,88,12,0.5)]" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-orange-500/30 bg-orange-500/10 shadow-sm">
+              <div className="h-4 w-4 rotate-45 rounded-[2px] bg-orange-500 shadow-[0_0_16px_rgba(249,115,22,0.7)]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black tracking-tight text-slate-900">LaserMetal <span className="text-orange-600">Pro</span></h1>
-                <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-orange-700">
+                <h1 className="text-xl font-black tracking-tight text-white">LaserMetal <span className="text-orange-500">Pro</span></h1>
+                <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-orange-400">
                   CAO/FAO
                 </span>
               </div>
-              <p className="mt-0.5 font-mono text-xs text-slate-500">Studio Découpe Laser Fibre & Plasma</p>
+              <p className="mt-0.5 font-mono text-xs text-zinc-400">Studio Découpe Laser Fibre & Plasma</p>
             </div>
           </div>
 
           <form onSubmit={handlePlatformLogin} className="space-y-4">
             <div>
-              <label className="mb-1.5 block font-mono text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              <label className="mb-1.5 block font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                 Code d'accès atelier
               </label>
               <input
                 type="password"
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-base tracking-[0.25em] text-slate-900 uppercase outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20"
+                className="w-full rounded-2xl border border-white/15 bg-black/60 px-4 py-3.5 text-center font-mono text-base tracking-[0.25em] text-white uppercase outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-500/25"
                 placeholder="••••••••••••"
                 value={loginCode}
                 onChange={(e) => setLoginCode(e.target.value)}
@@ -2317,19 +2348,19 @@ function App() {
               />
             </div>
             {loginError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+              <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-300">
                 {loginError}
               </div>
             )}
             <button
               type="submit"
-              className="w-full rounded-xl bg-orange-600 py-3 text-sm font-bold text-white shadow-md shadow-orange-600/20 transition hover:bg-orange-500 active:scale-[0.99]"
+              className="w-full rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 py-3.5 text-sm font-black text-white shadow-lg shadow-orange-600/25 transition hover:brightness-110 active:scale-[0.99]"
             >
               Ouvrir le studio CNC
             </button>
           </form>
 
-          <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 font-mono text-[11px] text-slate-400">
+          <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4 font-mono text-[11px] text-zinc-500">
             <span>AHT DESIGN</span>
             <span>EXPORT DXF 1:1 · MM</span>
           </div>
@@ -2342,7 +2373,7 @@ function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-slate-100 font-sans text-slate-900">
       {/* --- FENÊTRE MODALE : PANNEAU ADMIN CODES --- */}
       {adminModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-sm">
           <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -2522,7 +2553,7 @@ function App() {
 
       {/* --- FENÊTRE MODALE : MES PROJETS & SAUVEGARDE --- */}
       {projectsModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -2553,7 +2584,7 @@ function App() {
                   onClick={updateExistingActiveProject}
                   className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white shadow-xs hover:bg-emerald-500"
                 >
-                  Enregistrer les modifs
+                  Enregistrer
                 </button>
               </div>
             )}
@@ -2573,7 +2604,7 @@ function App() {
                 type="submit"
                 className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-500"
               >
-                {activeProject ? "Enregistrer sous" : "Sauvegarder"}
+                {activeProject ? "Copie" : "Sauvegarder"}
               </button>
             </form>
 
@@ -2584,7 +2615,7 @@ function App() {
                   onClick={exportProjectJSON}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
                 >
-                  Exporter fichier (.json)
+                  Exporter (.json)
                 </button>
                 <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100">
                   Ouvrir (.json)
@@ -2659,7 +2690,7 @@ function App() {
 
       {/* --- FENÊTRE MODALE DE CODE POUR TÉLÉCHARGEMENT --- */}
       {pendingExport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
               <span className="font-mono text-xs font-bold uppercase tracking-wider text-orange-600">
@@ -2729,17 +2760,19 @@ function App() {
         </div>
       )}
 
-      {/* --- BARRE SUPÉRIEURE CLAIRE & COMPACTE --- */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-orange-200 bg-orange-50">
-            <div className="h-3.5 w-3.5 rotate-45 bg-orange-600" />
+      {/* --- BARRE SUPÉRIEURE SOMBRE STYLE APP MOBILE & DESKTOP --- */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0d0d0d] px-3 text-white sm:px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-orange-500/40 bg-orange-500/15">
+            <div className="h-3.5 w-3.5 rotate-45 bg-orange-500" />
           </div>
           <div className="flex items-center gap-2">
-            <h1 className="text-base font-black tracking-tight text-slate-900">LaserMetal <span className="text-orange-600">Pro</span></h1>
-            <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 sm:inline-block">
+            <h1 className="text-sm font-black tracking-tight text-white sm:text-base">
+              LaserMetal <span className="text-orange-500">Pro</span>
+            </h1>
+            <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400 md:inline-block">
               {activeProject
-                ? `● ${activeProject.name} (${lastAutoSaveTime ?? "ok"})`
+                ? `● ${activeProject.name}`
                 : lastAutoSaveTime
                   ? `● Sauvé ${lastAutoSaveTime}`
                   : "Auto-save"}
@@ -2747,83 +2780,96 @@ function App() {
           </div>
         </div>
 
-        <div className="hidden items-center gap-3.5 rounded-full border border-slate-200 bg-slate-50 px-4 py-1 font-mono text-xs text-slate-600 xl:flex">
+        <div className="hidden items-center gap-3.5 rounded-full border border-white/10 bg-white/5 px-4 py-1 font-mono text-xs text-zinc-300 xl:flex">
           <span>
             {isDoubleLeaf ? "Portail 2V :" : "Ouvrage :"}{" "}
-            <strong className="text-slate-900">{w} × {h} mm</strong>
+            <strong className="text-white">{w} × {h} mm</strong>
           </span>
-          <span className="text-slate-300">|</span>
-          <span>Ép. : <strong className="text-slate-900">{thick} mm</strong></span>
-          <span className="text-slate-300">|</span>
-          <span>Poids net : <strong className="text-orange-600">{stats.netWeight.toFixed(1)} kg</strong></span>
+          <span className="text-zinc-600">|</span>
+          <span>Ép. : <strong className="text-white">{thick} mm</strong></span>
+          <span className="text-zinc-600">|</span>
+          <span>Poids net : <strong className="text-amber-400">{stats.netWeight.toFixed(1)} kg</strong></span>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
-            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-800 transition hover:bg-amber-100"
+            className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-black text-amber-300 transition hover:bg-amber-500/25 sm:px-3 sm:text-xs"
             onClick={() => navigate({ to: "/collections" })}
-            title="Ouvrir la galerie des 24 modèles complexes et biomimétiques"
           >
-            Galerie Prestige ★
+            Galerie 24 ★
           </button>
           <button
-            className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800"
+            className="hidden rounded-xl border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 sm:inline-block"
             onClick={() => setAdminModalOpen(true)}
-            title="Gérer les codes d'accès et de téléchargement"
           >
-            Admin Codes
+            Admin
           </button>
           <button
-            className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:border-orange-400 hover:bg-orange-50"
+            className="hidden rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 md:inline-block"
             onClick={() => setProjectsModalOpen(true)}
           >
             Projets ({savedProjects.length})
           </button>
           <button
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
+            className="rounded-xl border border-white/15 bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-white/20 disabled:opacity-40 sm:text-xs"
             disabled={!trace}
             onClick={() => requestProtectedExport("pdf")}
           >
-            Devis PDF
+            PDF
           </button>
           <button
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
-            disabled={!trace}
-            onClick={() => requestProtectedExport("svg")}
-          >
-            {isDoubleLeaf ? "SVG (×2)" : "SVG"}
-          </button>
-          <button
-            className="rounded-lg bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-orange-500 disabled:opacity-40"
+            className="rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 py-1.5 text-[11px] font-black text-white shadow-sm transition hover:brightness-110 disabled:opacity-40 sm:px-3.5 sm:text-xs"
             disabled={!trace}
             onClick={() => requestProtectedExport("dxf")}
           >
-            {isDoubleLeaf ? "Export 2 DXF 1:1" : "Export DXF 1:1"}
+            {isDoubleLeaf ? "2 DXF" : "DXF 1:1"}
           </button>
           <button
-            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            className="hidden rounded-xl border border-white/15 px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 sm:inline-block"
             onClick={handlePlatformLogout}
-            title="Verrouiller la plateforme"
           >
             Verrouiller
           </button>
         </div>
       </header>
 
-      {/* --- ESPACE PRINCIPAL : PANNEAU GAUCHE ÉTIRABLE + SÉPARATEUR + GRAND PLAN CAO --- */}
+      {/* --- ESPACE PRINCIPAL : PANNEAU GAUCHE (DESKTOP) / TIROIR (MOBILE) + GRAND PLAN CAO --- */}
       <div
         style={
           !clientShowcaseMode
             ? ({ "--sb-w": `${sidebarWidth}px` } as React.CSSProperties)
             : undefined
         }
-        className={`grid min-h-0 flex-1 ${
+        className={`relative grid min-h-0 flex-1 ${
           clientShowcaseMode ? "grid-cols-1" : "lg:grid-cols-[var(--sb-w)_6px_1fr]"
         }`}
       >
         {!clientShowcaseMode && (
-          <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
+          <aside
+            className={`${
+              mobileDrawerOpen
+                ? "fixed inset-x-0 top-14 bottom-20 z-40 flex flex-col bg-white shadow-2xl lg:static lg:inset-auto lg:z-auto lg:shadow-none"
+                : "hidden lg:flex lg:min-h-0 lg:flex-col"
+            } border-r border-slate-200 bg-white`}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-3 py-2 text-white lg:hidden">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">
+                {studioStep === "motif"
+                  ? "1. Choisir / Créer un Motif"
+                  : studioStep === "sheet"
+                    ? "2. Dimensions Tôle & CNC"
+                    : "3. Chiffrage & Devis PDF"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold text-white"
+              >
+                Voir le Plan ✕
+              </button>
+            </div>
+
             <div className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-slate-100/80 p-1.5">
               <button
                 onClick={() => setStudioStep("motif")}
@@ -2929,6 +2975,7 @@ function App() {
                               setDrawMirrorY(false);
                               setDrawTool("select");
                               setSourceTab("draw");
+                              setMobileDrawerOpen(false);
                             }}
                             className="mt-1 w-full rounded-lg bg-slate-900 py-2 text-[11px] font-bold text-white hover:bg-orange-600"
                           >
@@ -2952,7 +2999,7 @@ function App() {
                         </span>
                         <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
                           {[
-                            { id: "select", label: "↖ Sélection / Taille / Rotation" },
+                            { id: "select", label: "↖ Sélection / Taille" },
                             { id: "bridge", label: "⊣ Pont de maintien" },
                             { id: "circle", label: "◯ Cercle" },
                             { id: "rect", label: "▭ Rectangle" },
@@ -2968,6 +3015,7 @@ function App() {
                                 setDraftPoly([]);
                                 setDragStartPt(null);
                                 setBridgeStartPt(null);
+                                setMobileDrawerOpen(false);
                               }}
                               className={`rounded-lg px-2.5 py-2 text-left text-[11px] font-bold transition ${
                                 drawTool === t.id
@@ -3048,7 +3096,7 @@ function App() {
                           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
                             Sélection ({selectedIndices.length})
                           </span>
-                          <span className="font-mono text-[10px] text-slate-400">Angles = taille · Rond vert = pivoter</span>
+                          <span className="font-mono text-[10px] text-slate-400">Angles = taille · Vert = pivoter</span>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
                           <button
@@ -3263,43 +3311,6 @@ function App() {
                           </button>
                         </div>
                       </div>
-
-                      {drawnBasePolys.length > 0 && (
-                        <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                          <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            Objets tracés ({drawnBasePolys.length})
-                          </div>
-                          <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                            {drawnBasePolys.map((p, idx) => {
-                              const b = polyBounds(p);
-                              const isSel = selectedIndices.includes(idx);
-                              return (
-                                <div
-                                  key={idx}
-                                  onClick={() => { setDrawTool("select"); setSelectedIndices([idx]); }}
-                                  className={`flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[11px] ${
-                                    isSel ? "border-blue-400 bg-blue-50 text-blue-900 font-bold" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                                  }`}
-                                >
-                                  <span>Forme #{idx + 1} ({Math.round(b.w)}×{Math.round(b.h)}mm)</span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setDrawnBasePolys((prev) => prev.filter((_, i) => i !== idx));
-                                      setSelectedIndices((prev) => prev.filter((i) => i !== idx));
-                                    }}
-                                    className="text-red-500 hover:text-red-700 px-1"
-                                    title="Supprimer cette forme"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -3690,43 +3701,7 @@ function App() {
                         </select>
                       </div>
                     </div>
-
-                    {machineType === "plasma" && totalContourCount > 180 && (
-                      <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
-                        ⚡ Mode Plasma ({totalContourCount} contours) : utilisez une buse fine 45A et gardez des ponts d'au moins {(thick * 1.5).toFixed(1)} mm.
-                      </p>
-                    )}
                   </div>
-
-                  {trace && (
-                    <div className={`rounded-xl border p-3 ${leftLeafLayout.floatingIndices.length > 0 ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
-                      {leftLeafLayout.floatingIndices.length > 0 ? (
-                        <div className="space-y-1.5">
-                          <div className="font-bold">⚠ {leftLeafLayout.floatingIndices.length} pièce(s) flottante(s) par vantail</div>
-                          <p className="text-[11px]">Utilisez l'outil <strong>⊣ Pont de maintien</strong> dans l'étape 1 pour rattacher ces îlots.</p>
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <label className="flex cursor-pointer items-center gap-2 font-medium">
-                              <input type="checkbox" checked={highlightFragile} onChange={(e) => setHighlightFragile(e.target.checked)} className="accent-red-600" />
-                              <span>Surligner en rouge</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStudioStep("motif");
-                                setSourceTab("draw");
-                                setDrawTool("bridge");
-                              }}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
-                            >
-                              Poser un pont →
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="font-semibold">✓ Rigidité validée : aucune pièce flottante.</div>
-                      )}
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -3860,7 +3835,7 @@ function App() {
           </aside>
         )}
 
-        {/* --- POIGNÉE DE REDIMENSIONNEMENT DU PANNEAU GAUCHE --- */}
+        {/* --- POIGNÉE DE REDIMENSIONNEMENT DU PANNEAU GAUCHE (DESKTOP) --- */}
         {!clientShowcaseMode && (
           <div
             onPointerDown={(e) => {
@@ -3868,7 +3843,6 @@ function App() {
               setResizingSidebar(true);
             }}
             onDoubleClick={() => setSidebarWidth((w) => (w > 480 ? 460 : 580))}
-            title="Glisser pour élargir ou rétrécir le panneau (Double-clic pour basculer)"
             className={`hidden lg:flex cursor-col-resize items-center justify-center transition-colors select-none ${
               resizingSidebar ? "bg-orange-500" : "bg-slate-200 hover:bg-orange-400"
             }`}
@@ -3878,13 +3852,15 @@ function App() {
         )}
 
         {/* ==================== ZONE CENTRALE UNIFIÉE : DESSIN DIRECT & CAO 1:1 ==================== */}
-        <main className="relative flex min-h-0 flex-col bg-slate-100 p-3 sm:p-4">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-600 shadow-xs">
+        <main className={`relative flex min-h-0 flex-col p-2.5 pb-24 sm:p-4 lg:pb-4 ${lightBackdrop ? "bg-slate-100" : "bg-[#0d0d0d]"}`}>
+          <div className={`mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-2 font-mono text-xs shadow-xs ${
+            lightBackdrop ? "border-slate-200 bg-white text-slate-600" : "border-white/10 bg-zinc-900/90 text-zinc-300"
+          }`}>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-semibold text-slate-500">Rendu métal :</span>
+              <span className="mr-1 hidden text-[11px] font-semibold opacity-70 sm:inline">Métal :</span>
               {[
                 { id: "steel", label: "Acier", dot: "#64748b" },
-                { id: "black", label: "Noir RAL", dot: "#18181b" },
+                { id: "black", label: "Noir", dot: "#18181b" },
                 { id: "corten", label: "Corten", dot: "#9a3412" },
                 { id: "gold", label: "Laiton", dot: "#ca8a04" },
                 { id: "inox", label: "Inox", dot: "#cbd5e1" },
@@ -3892,10 +3868,12 @@ function App() {
                 <button
                   key={m.id}
                   onClick={() => setMetalFinish(m.id as typeof metalFinish)}
-                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition ${
+                  className={`flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] transition ${
                     metalFinish === m.id
                       ? "bg-orange-600 font-bold text-white shadow-xs"
-                      : "bg-slate-100 font-medium text-slate-700 hover:bg-slate-200"
+                      : lightBackdrop
+                        ? "bg-slate-100 font-medium text-slate-700 hover:bg-slate-200"
+                        : "bg-white/10 font-medium text-zinc-200 hover:bg-white/20"
                   }`}
                 >
                   <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: m.dot }} />
@@ -3905,40 +3883,31 @@ function App() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              {isDirectDrawActive && activeAngleHud !== null && (
-                <span className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
-                  Rotation : {activeAngleHud}°
-                </span>
-              )}
               {isDirectDrawActive && cursorMm && (
-                <span className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700">
-                  X: {cursorMm[0]} mm · Y: {cursorMm[1]} mm
+                <span className="hidden rounded-lg border border-orange-500/30 bg-orange-500/15 px-2.5 py-1 text-[11px] font-bold text-orange-400 sm:inline">
+                  X: {cursorMm[0]} · Y: {cursorMm[1]}
                 </span>
               )}
-              <button
-                onClick={() => setClientShowcaseMode((v) => !v)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                  clientShowcaseMode
-                    ? "border-orange-600 bg-orange-600 text-white"
-                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                {clientShowcaseMode ? "Quitter Vue Client" : "Vue Client"}
-              </button>
               <button
                 onClick={() => setLightBackdrop((v) => !v)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium ${
+                  lightBackdrop
+                    ? "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    : "border-white/15 bg-white/10 text-zinc-200 hover:bg-white/20"
+                }`}
               >
-                {lightBackdrop ? "Fond Sombre" : "Fond Clair"}
+                {lightBackdrop ? "Sombre" : "Clair"}
               </button>
-              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 px-1 py-0.5">
-                <button className="px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
-                <span className="px-1.5 text-[11px] font-bold text-slate-900">{Math.round(previewZoom * 100)}%</span>
-                <button className="px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
+              <div className={`flex items-center rounded-xl border px-1 py-0.5 ${
+                lightBackdrop ? "border-slate-200 bg-slate-50" : "border-white/15 bg-white/10"
+              }`}>
+                <button className="px-2 py-0.5 font-bold" onClick={() => setPreviewZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>-</button>
+                <span className="px-1 text-[11px] font-bold">{Math.round(previewZoom * 100)}%</span>
+                <button className="px-2 py-0.5 font-bold" onClick={() => setPreviewZoom((z) => Math.min(5, +(z + 0.25).toFixed(2)))}>+</button>
               </div>
               {(previewZoom !== 1 || panOffset[0] !== 0 || panOffset[1] !== 0) && (
-                <button className="rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100" onClick={resetView}>
-                  Centrer
+                <button className="rounded-xl bg-orange-600 px-2 py-1 text-[11px] font-bold text-white" onClick={resetView}>
+                  100%
                 </button>
               )}
             </div>
@@ -3955,8 +3924,8 @@ function App() {
                   }
                 : undefined
             }
-            className={`relative flex-1 overflow-hidden rounded-2xl border border-slate-200 shadow-inner transition-colors ${
-              lightBackdrop ? "" : "blueprint bg-slate-950"
+            className={`relative flex-1 overflow-hidden rounded-3xl border shadow-inner transition-colors ${
+              lightBackdrop ? "border-slate-200" : "blueprint border-white/10 bg-zinc-950"
             }`}
           >
             <Preview
@@ -4002,42 +3971,95 @@ function App() {
 
             {!trace && !isDirectDrawActive && (
               <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 text-center">
-                <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-xl backdrop-blur">
-                  <p className="text-sm font-bold text-slate-900">Prêt pour la découpe CNC</p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Choisissez un modèle dans <strong className="text-orange-600">Sur Mesure ★</strong>, ouvrez la <strong className="text-amber-700">Galerie Prestige ★</strong> ou cliquez sur <strong className="text-slate-900">Dessiner ✎</strong>.
+                <div className="mx-auto max-w-md rounded-3xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl backdrop-blur">
+                  <p className="text-sm font-black">Prêt pour la découpe CNC</p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Appuyez sur <strong className="text-amber-400">Motifs</strong> en bas à gauche ou sur le bouton central <strong className="text-amber-400">+</strong> pour dessiner directement sur la tôle.
                   </p>
                 </div>
               </div>
             )}
 
-            {isDirectDrawActive && drawnBasePolys.length === 0 && draftPoly.length === 0 && !dragStartPt && drawTool !== "bridge" && (
-              <div className="pointer-events-none absolute inset-x-4 top-6 text-center">
-                <span className="inline-block rounded-full border border-orange-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
-                  Tracez sur la tôle · En mode Sélection : poignées d'angle = taille · poignée verte = rotation
-                </span>
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-zinc-900/90 px-3.5 py-2 font-mono text-[11px] text-zinc-300 shadow-lg backdrop-blur">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span><strong className="text-white">{w}×{h}</strong> mm</span>
+                <span className="text-zinc-600">•</span>
+                <span>Coupe : <strong className="text-white">{totalCutLengthMeters.toFixed(2)} m</strong></span>
+                <span className="text-zinc-600">•</span>
+                <span>Devis : <strong className="text-amber-400">{formatMoney(estimatedTotalCost, currency)}</strong></span>
               </div>
-            )}
-
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/95 px-3.5 py-2 font-mono text-[11px] text-slate-600 shadow-sm backdrop-blur">
-              <div className="flex flex-wrap items-center gap-3">
-                <span>Échelle <strong className="text-slate-900">1:1 (mm)</strong></span>
-                <span className="text-slate-300">•</span>
-                <span>Contours : <strong className="text-slate-900">{totalContourCount}</strong></span>
-                <span className="text-slate-300">•</span>
-                <span>Coupe : <strong className="text-slate-900">{totalCutLengthMeters.toFixed(2)} m</strong></span>
-                <span className="text-slate-300">•</span>
-                <span>Devis : <strong className="text-orange-600">{formatMoney(estimatedTotalCost, currency)}</strong></span>
-              </div>
-              <span className="hidden text-slate-400 sm:inline">
-                {isDirectDrawActive
-                  ? "Clic gauche : tracer / pont / redimensionner · Clic droit ou molette : naviguer"
-                  : "Molette : zoomer · Glisser : déplacer"}
-              </span>
+              <span className="hidden text-zinc-500 sm:inline">1:1 · MM</span>
             </div>
           </div>
         </main>
       </div>
+
+      {/* ==================== BARRE DE NAVIGATION FLOTTANTE MOBILE (5 MENUS STYLE APP NATIVE) ==================== */}
+      <nav
+        aria-label="Navigation mobile"
+        className="fixed inset-x-3 bottom-3 z-50 flex items-center justify-around rounded-full border border-white/15 bg-[#18181b]/95 px-2 py-2 shadow-2xl backdrop-blur-md lg:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => handleMobileNavSelect("studio")}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-bold transition ${
+            mobileActiveNav === "studio" && mobileDrawerOpen ? "text-amber-400" : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+          </svg>
+          <span>Motifs</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMobileNavSelect("sheet")}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-bold transition ${
+            mobileActiveNav === "sheet" && mobileDrawerOpen ? "text-amber-400" : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+          </svg>
+          <span>Tôle</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMobileNavSelect("create")}
+          aria-label="Dessiner directement sur la tôle"
+          className="flex h-12 w-12 -translate-y-1 items-center justify-center rounded-full bg-gradient-to-tr from-amber-500 to-yellow-400 text-2xl font-black text-zinc-950 shadow-lg shadow-amber-500/35 transition active:scale-95"
+        >
+          +
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMobileNavSelect("quote")}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-bold transition ${
+            mobileActiveNav === "quote" && mobileDrawerOpen ? "text-amber-400" : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+          </svg>
+          <span>Devis</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMobileNavSelect("projects")}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-bold transition ${
+            projectsModalOpen ? "text-amber-400" : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" />
+          </svg>
+          <span>Projets</span>
+        </button>
+      </nav>
     </div>
   );
 }
@@ -4126,8 +4148,8 @@ function Preview({
   const finishMap: Record<typeof metalFinish, { c1: string; c2: string; edge: string }> = {
     steel: { c1: "#64748b", c2: "#334155", edge: "#ea580c" },
     black: { c1: "#27272a", c2: "#09090b", edge: "#ea580c" },
-    corten: { c1: "#9a3412", c2: "#431407", edge: "#ea580c" },
-    gold: { c1: "#ca8a04", c2: "#854d0e", edge: "#b45309" },
+    corten: { c1: "#9a3412", c2: "#431407", edge: "#f97316" },
+    gold: { c1: "#ca8a04", c2: "#854d0e", edge: "#fde047" },
     inox: { c1: "#cbd5e1", c2: "#94a3b8", edge: "#0284c7" },
   };
   const pal = finishMap[metalFinish];
