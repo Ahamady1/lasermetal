@@ -4,21 +4,17 @@ import {
   PRESETS,
   THICKNESSES,
   LIBRARY_MOTIFS,
-  EXTRA_LIBRARY_MOTIFS,
   CUSTOM_AUTO_DESIGNS,
   computeLayout,
   generateLibraryMotif,
-  generateExtraLibraryMotif,
   generateCustomSizedMotif,
   generateStencilTextPolys,
   generateAutoBridges,
-  extractCleanCutoutShapes,
   polyToPath,
   sheetStats,
   toDXF,
   toSVG,
   type LibraryMotifId,
-  type ExtraLibraryMotifId,
   type CustomAutoDesignId,
   type Poly,
   type BridgeSegment,
@@ -30,6 +26,9 @@ export const Route = createFileRoute("/")({
 });
 
 const DEFAULT_PRICE_PER_M = 1200; // FCFA / mètre linéaire de coupe
+function extractCleanCutoutShapes(polys: Poly[], w: number, h: number) {
+  return { polys, w, h };
+}
 
 function LaserMetalStudio() {
   // === ACCÈS PLATEFORME ===
@@ -564,11 +563,13 @@ function LaserMetalStudio() {
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="Nouveaux Modèles Pro">
+                   <optgroup label="Nouveaux Modèles Pro">
                       {EXTRA_LIBRARY_MOTIFS.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label}
                         </option>
+                      ))}
+                    </optgroup>
                       ))}
                     </optgroup>
                     <optgroup label="Catalogue Classique">
