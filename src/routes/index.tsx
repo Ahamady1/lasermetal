@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import React, { useMemo, useRef, useState } from "react";
+// Import à mettre en haut :
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   PRESETS,
   THICKNESSES,
@@ -37,6 +38,25 @@ function LaserMetalStudio() {
   const [codeInput, setCodeInput] = useState("");
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+  // À coller juste après les useState d'authentification :
+useEffect(() => {
+  const params = new URLSearchParams(window.location.search);
+  const urlCode = params.get("code");
+  if (!urlCode) return;
+
+  setCodeInput(urlCode.toUpperCase());
+  setAuthLoading(true);
+  verifyPlatformCode({ data: { code: urlCode } })
+    .then((res) => {
+      if (res.ok) {
+        setUnlocked(true);
+      } else {
+        setAuthError("Lien d'accès invalide, suspendu ou quota épuisé.");
+      }
+    })
+    .catch(() => setAuthError("Erreur de connexion. Vérifiez votre réseau."))
+    .finally(() => setAuthLoading(false));
+}, []);
 
   // === INTERFACE 2 ÉTAPES ===
   const [step, setStep] = useState<"motif" | "tole">("motif");
