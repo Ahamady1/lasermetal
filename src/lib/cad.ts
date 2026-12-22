@@ -1450,3 +1450,69 @@ ${bridgePolys.length > 0 ? `<path id="ponts" stroke="#16a34a" d="${bridgePolys.m
 </g>
 </svg>`;
 }
+
+function closestSegmentToTargets(island: Poly, targets: Poly[]): { p1: Pt; p2: Pt; dist: number } | null {
+  let best: { p1: Pt; p2: Pt; dist: number } | null = null;
+  for (const [ix, iy] of island) {
+    for (const target of targets) {
+      for (let i = 0; i < target.length; i++) {
+        const [ax, ay] = target[i]!;
+        const [bx, by] = target[(i + 1) % target.length]!;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((ix - ax) * dx + (iy - ay) * dy) / len2)) : 0;
+        const px = ax + t * dx;
+        const py = ay + t * dy;
+        const dist = Math.hypot(ix - px, iy - py);
+        if (!best || dist < best.dist) {
+          best = { p1: [px, py], p2: [ix, iy], dist };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function generateAutoBridges(
+  polys: Poly[],
+  areaW: number,
+  areaH: number,
+  bridgeWidthMm = 4,
+): BridgeSegment[] {
+  if (polys.length === 0) return [];
+  const framePoly: Poly = [[0, 0], [areaW, 0], [areaW, areaH], [0, areaH]];
+  const indexed = polys
+    .map((poly, idx) => ({ poly, idx, area: polyArea(poly) }))
+    .filter((item) => item.poly.length >= 3 && item.area > 25)
+    .sort((a, b) => b.area - a.area);
+  const solidAnchors: Poly[] = [framePoly];
+  const autoBridges: BridgeSegment[] = [];
+
+  for (let i = 0; i < indexed.length; i++) {
+    const current = indexed[i]!;
+    const samplePt = current.poly[0]!;
+    let nestingDepth = 0;
+    for (let j = 0; j < i; j++) {
+      if (pointInPoly(samplePt, indexed[j]!.poly)) nestingDepth++;
+    }
+    if (nestingDepth >= 1 && nestingDepth % 2 === 0) {
+      const link = closestSegmentToTargets(current.poly, solidAnchors);
+      if (link && link.dist >= 1) {
+        const vx = link.p2[0] - link.p1[0];
+        const vy = link.p2[1] - link.p1[1];
+        const len = Math.hypot(vx, vy) || 1;
+        const ux = vx / len;
+        const uy = vy / len;
+        autoBridges.push({
+          id: `auto_br_${current.idx}_${i}`,
+          p1: [link.p1[0] - ux * 2, link.p1[1] - uy * 2],
+          p2: [link.p2[0] + ux * 2, link.p2[1] + uy * 2],
+          widthMm: bridgeWidthMm,
+        });
+      }
+    }
+    solidAnchors.push(current.poly);
+  }
+  return autoBridges;
+}
