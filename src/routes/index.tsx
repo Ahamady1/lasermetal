@@ -1,5 +1,4 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-// Import à mettre en haut :
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   PRESETS,
@@ -24,7 +23,7 @@ import {
   type Poly,
   type BridgeSegment,
 } from "../lib/cad";
-import { verifyPlatformCode, verifyExportCode } from "../lib/access.functions";
+import { ADMIN_MASTER_CODES, verifyPlatformCode } from "../lib/access.functions";
 
 export const Route = createFileRoute("/")({
   component: LaserMetalStudio,
@@ -38,25 +37,31 @@ function LaserMetalStudio() {
   const [codeInput, setCodeInput] = useState("");
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
-  // À coller juste après les useState d'authentification :
-useEffect(() => {
-  const params = new URLSearchParams(window.location.search);
-  const urlCode = params.get("code");
-  if (!urlCode) return;
 
-  setCodeInput(urlCode.toUpperCase());
-  setAuthLoading(true);
-  verifyPlatformCode({ data: { code: urlCode } })
-    .then((res) => {
-      if (res.ok) {
-        setUnlocked(true);
-      } else {
-        setAuthError("Lien d'accès invalide, suspendu ou quota épuisé.");
-      }
-    })
-    .catch(() => setAuthError("Erreur de connexion. Vérifiez votre réseau."))
-    .finally(() => setAuthLoading(false));
-}, []);
+  // Connexion automatique via lien ?code=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlCode = params.get("code")?.trim().toUpperCase();
+    if (!urlCode) return;
+
+    setCodeInput(urlCode);
+    if (ADMIN_MASTER_CODES.includes(urlCode)) {
+      setUnlocked(true);
+      return;
+    }
+
+    setAuthLoading(true);
+    verifyPlatformCode({ data: { code: urlCode } })
+      .then((res) => {
+        if (res.ok) {
+          setUnlocked(true);
+        } else {
+          setAuthError("Lien d'accès invalide, suspendu ou quota épuisé.");
+        }
+      })
+      .catch(() => setAuthError("Erreur de connexion. Vérifiez votre réseau."))
+      .finally(() => setAuthLoading(false));
+  }, []);
 
   // === INTERFACE 2 ÉTAPES ===
   const [step, setStep] = useState<"motif" | "tole">("motif");
@@ -121,9 +126,16 @@ useEffect(() => {
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
     setAuthError("");
+
+    const cleaned = codeInput.trim().toUpperCase();
+    if (ADMIN_MASTER_CODES.includes(cleaned)) {
+      setUnlocked(true);
+      return;
+    }
+
     setAuthLoading(true);
     try {
-      const res = await verifyPlatformCode({ data: { code: codeInput } });
+      const res = await verifyPlatformCode({ data: { code: cleaned } });
       if (res.ok) {
         setUnlocked(true);
       } else {
@@ -217,7 +229,6 @@ useEffect(() => {
           ctx.drawImage(img, 0, 0, cw, ch);
           const data = ctx.getImageData(0, 0, cw, ch).data;
 
-          // Détection automatique fond/motif par seuillage simple
           let sum = 0;
           for (let i = 0; i < data.length; i += 4) {
             sum += 0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
@@ -342,7 +353,7 @@ useEffect(() => {
                 type="text"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
-                placeholder="EX: ACC-ASSANE"
+                placeholder="EX: AHT-PRO-2026"
                 className="w-full rounded-xl border-2 border-slate-200 px-4 py-3 text-center font-mono text-lg font-bold tracking-widest focus:border-orange-500 focus:outline-none"
               />
             </div>
@@ -455,7 +466,6 @@ useEffect(() => {
       <main className="flex-1 flex flex-col lg:flex-row gap-4 p-4 max-w-[1600px] w-full mx-auto">
         {/* === PANNEAU GAUCHE : 2 ÉTAPES SEULEMENT === */}
         <aside className={`w-full lg:w-[360px] shrink-0 rounded-2xl border p-4 flex flex-col gap-4 ${cardClass}`}>
-          {/* Onglets 1. Motif | 2. Tôle */}
           <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             <button
               onClick={() => setStep("motif")}
@@ -481,7 +491,6 @@ useEffect(() => {
 
           {step === "motif" ? (
             <div className="space-y-4">
-              {/* 3 choix simples */}
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   onClick={() => setMotifMode("import")}
@@ -724,7 +733,6 @@ useEffect(() => {
 
         {/* === ZONE CENTRALE : APERÇU ÉPURÉ === */}
         <section className={`flex-1 rounded-2xl border relative flex flex-col overflow-hidden min-h-[520px] ${cardClass}`}>
-          {/* Zoom discret en haut à droite */}
           <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-xl border bg-white/90 text-slate-900 px-2 py-1 text-xs font-bold shadow-sm">
             <button onClick={() => setZoom((z) => Math.max(50, z - 15))} className="px-1.5">
               -
@@ -735,7 +743,6 @@ useEffect(() => {
             </button>
           </div>
 
-          {/* Plan SVG */}
           <div className="flex-1 flex items-center justify-center p-6 overflow-auto bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px]">
             <svg
               viewBox={`-40 -40 ${w + 80} ${layout.totalH + 80}`}
@@ -764,7 +771,6 @@ useEffect(() => {
             </svg>
           </div>
 
-          {/* Bandeau unique d'informations en bas */}
           <footer className="px-4 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-mono">
             <div className="flex items-center gap-3 flex-wrap">
               <span className="font-bold">
